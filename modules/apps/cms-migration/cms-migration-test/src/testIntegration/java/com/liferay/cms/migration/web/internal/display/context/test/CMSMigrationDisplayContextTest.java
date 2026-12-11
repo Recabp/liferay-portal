@@ -7,6 +7,9 @@ package com.liferay.cms.migration.web.internal.display.context.test;
 
 import com.liferay.arquillian.extension.junit.bridge.junit.Arquillian;
 import com.liferay.counter.kernel.service.CounterLocalService;
+import com.liferay.depot.constants.DepotConstants;
+import com.liferay.depot.model.DepotEntry;
+import com.liferay.depot.service.DepotEntryLocalService;
 import com.liferay.portal.background.task.model.BackgroundTask;
 import com.liferay.portal.background.task.service.BackgroundTaskLocalService;
 import com.liferay.portal.kernel.backgroundtask.BackgroundTaskStatus;
@@ -26,9 +29,11 @@ import com.liferay.portal.kernel.test.portlet.MockLiferayPortletRenderResponse;
 import com.liferay.portal.kernel.test.rule.AggregateTestRule;
 import com.liferay.portal.kernel.test.rule.DeleteAfterTestRun;
 import com.liferay.portal.kernel.test.util.RandomTestUtil;
+import com.liferay.portal.kernel.test.util.ServiceContextTestUtil;
 import com.liferay.portal.kernel.test.util.TestPropsValues;
 import com.liferay.portal.kernel.theme.ThemeDisplay;
 import com.liferay.portal.kernel.util.FastDateFormatFactoryUtil;
+import com.liferay.portal.kernel.util.HashMapBuilder;
 import com.liferay.portal.kernel.util.LocaleUtil;
 import com.liferay.portal.kernel.util.TimeZoneUtil;
 import com.liferay.portal.kernel.util.WebKeys;
@@ -37,6 +42,8 @@ import com.liferay.portal.test.rule.LiferayIntegrationTestRule;
 import com.liferay.portlet.test.MockLiferayPortletContext;
 
 import jakarta.portlet.Portlet;
+
+import java.io.Serializable;
 
 import java.text.Format;
 
@@ -242,8 +249,63 @@ public class CMSMigrationDisplayContextTest {
 		}
 	}
 
+	@Test
+	public void testGetPropsOpenLogsURL() throws Exception {
+		_depotEntry = _addDepotEntry();
+
+		String statusMessage = JSONUtil.put(
+			"errors", JSONUtil.put(RandomTestUtil.randomString())
+		).toString();
+
+		_errorsBackgroundTask = _addBackgroundTask(
+			true, _depotEntry.getDepotEntryId(),
+			BackgroundTaskConstants.STATUS_COMPLETED_WITH_ERRORS,
+			statusMessage);
+		_inProgressBackgroundTask = _addBackgroundTask(
+			false, _depotEntry.getDepotEntryId(),
+			BackgroundTaskConstants.STATUS_IN_PROGRESS, statusMessage);
+
+		_noLogsBackgroundTask = _addBackgroundTask(
+			true, _depotEntry.getDepotEntryId(),
+			BackgroundTaskConstants.STATUS_SUCCESSFUL, null);
+		_warningsBackgroundTask = _addBackgroundTask(
+			true, _depotEntry.getDepotEntryId(),
+			BackgroundTaskConstants.STATUS_SUCCESSFUL,
+			JSONUtil.put(
+				"warnings", JSONUtil.put(RandomTestUtil.randomString())
+			).toString());
+
+		DepotEntry depotEntry = _addDepotEntry();
+
+		_deletedDepotEntryBackgroundTask = _addBackgroundTask(
+			true, depotEntry.getDepotEntryId(),
+			BackgroundTaskConstants.STATUS_COMPLETED_WITH_ERRORS,
+			statusMessage);
+
+		_depotEntryLocalService.deleteDepotEntry(depotEntry);
+
+		JSONArray migrationsJSONArray = (JSONArray)_getProps().get(
+			"migrations");
+
+		_assertOpenLogsURL(_errorsBackgroundTask, migrationsJSONArray);
+		_assertOpenLogsURL(_warningsBackgroundTask, migrationsJSONArray);
+
+		_assertNoOpenLogsURL(_noLogsBackgroundTask, migrationsJSONArray);
+		_assertNoOpenLogsURL(_inProgressBackgroundTask, migrationsJSONArray);
+		_assertNoOpenLogsURL(
+			_deletedDepotEntryBackgroundTask, migrationsJSONArray);
+	}
+
 	private BackgroundTask _addBackgroundTask(
 			boolean completed, int status, String statusMessage)
+		throws Exception {
+
+		return _addBackgroundTask(completed, 0, status, statusMessage);
+	}
+
+	private BackgroundTask _addBackgroundTask(
+			boolean completed, long depotEntryId, int status,
+			String statusMessage)
 		throws Exception {
 
 		BackgroundTask backgroundTask =
@@ -258,11 +320,51 @@ public class CMSMigrationDisplayContextTest {
 		backgroundTask.setTaskExecutorClassName(
 			"com.liferay.cms.migration.web.internal.background.task." +
 				"CMSMigrationBackgroundTaskExecutor");
+		backgroundTask.setTaskContextMap(
+			HashMapBuilder.<String, Serializable>put(
+				"depotEntryId", depotEntryId
+			).build());
 		backgroundTask.setCompleted(completed);
 		backgroundTask.setStatus(status);
 		backgroundTask.setStatusMessage(statusMessage);
 
 		return _backgroundTaskLocalService.updateBackgroundTask(backgroundTask);
+	}
+
+	private DepotEntry _addDepotEntry() throws Exception {
+		return _depotEntryLocalService.addDepotEntry(
+			HashMapBuilder.put(
+				LocaleUtil.getDefault(), RandomTestUtil.randomString()
+			).build(),
+			HashMapBuilder.put(
+				LocaleUtil.getDefault(), RandomTestUtil.randomString()
+			).build(),
+			DepotConstants.TYPE_SPACE,
+			ServiceContextTestUtil.getServiceContext(_company.getGroupId()));
+	}
+
+	private void _assertNoOpenLogsURL(
+		BackgroundTask backgroundTask, JSONArray migrationsJSONArray) {
+
+		JSONObject jsonObject = _getMigrationJSONObject(
+			backgroundTask, migrationsJSONArray);
+
+		Assert.assertFalse(jsonObject.has("openLogsURL"));
+	}
+
+	private void _assertOpenLogsURL(
+		BackgroundTask backgroundTask, JSONArray migrationsJSONArray) {
+
+		JSONObject jsonObject = _getMigrationJSONObject(
+			backgroundTask, migrationsJSONArray);
+
+		String openLogsURL = jsonObject.getString("openLogsURL");
+
+		Assert.assertTrue(
+			openLogsURL.contains("/cms_migration/open_cms_migration_logs"));
+		Assert.assertTrue(
+			openLogsURL.contains(
+				String.valueOf(backgroundTask.getBackgroundTaskId())));
 	}
 
 	private JSONObject _getMigrationJSONObject(
@@ -333,10 +435,25 @@ public class CMSMigrationDisplayContextTest {
 	private CounterLocalService _counterLocalService;
 
 	@DeleteAfterTestRun
+	private BackgroundTask _deletedDepotEntryBackgroundTask;
+
+	@DeleteAfterTestRun
+	private DepotEntry _depotEntry;
+
+	@Inject
+	private DepotEntryLocalService _depotEntryLocalService;
+
+	@DeleteAfterTestRun
+	private BackgroundTask _errorsBackgroundTask;
+
+	@DeleteAfterTestRun
 	private BackgroundTask _failedBackgroundTask;
 
 	@DeleteAfterTestRun
 	private BackgroundTask _inProgressBackgroundTask;
+
+	@DeleteAfterTestRun
+	private BackgroundTask _noLogsBackgroundTask;
 
 	@Inject(
 		filter = "component.name=com.liferay.cms.migration.web.internal.portlet.CMSMigrationPortlet"
@@ -348,5 +465,8 @@ public class CMSMigrationDisplayContextTest {
 
 	@DeleteAfterTestRun
 	private BackgroundTask _successfulBackgroundTask;
+
+	@DeleteAfterTestRun
+	private BackgroundTask _warningsBackgroundTask;
 
 }
