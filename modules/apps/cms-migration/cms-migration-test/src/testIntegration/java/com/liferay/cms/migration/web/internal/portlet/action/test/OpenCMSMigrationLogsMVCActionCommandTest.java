@@ -10,6 +10,7 @@ import com.liferay.counter.kernel.service.CounterLocalService;
 import com.liferay.depot.constants.DepotConstants;
 import com.liferay.depot.model.DepotEntry;
 import com.liferay.depot.service.DepotEntryLocalService;
+import com.liferay.object.model.ObjectEntryFolder;
 import com.liferay.object.service.ObjectEntryFolderLocalService;
 import com.liferay.portal.background.task.model.BackgroundTask;
 import com.liferay.portal.background.task.service.BackgroundTaskLocalService;
@@ -75,6 +76,53 @@ public class OpenCMSMigrationLogsMVCActionCommandTest {
 	}
 
 	@Test
+	public void testProcessActionWithUnavailableLogs() throws Exception {
+		_depotEntry = _addDepotEntry();
+
+		String statusMessage = JSONUtil.put(
+			"errors", JSONUtil.put(RandomTestUtil.randomString())
+		).toString();
+
+		BackgroundTask deletedBackgroundTask = _addBackgroundTask(
+			_company.getCompanyId(), true, _depotEntry.getDepotEntryId(),
+			BackgroundTaskConstants.STATUS_COMPLETED_WITH_ERRORS, statusMessage,
+			_TASK_EXECUTOR_CLASS_NAME);
+
+		_backgroundTaskLocalService.deleteBackgroundTask(deletedBackgroundTask);
+
+		_testProcessActionWithUnavailableLogs(
+			deletedBackgroundTask, _depotEntry);
+
+		_inProgressBackgroundTask = _addBackgroundTask(
+			_company.getCompanyId(), false, _depotEntry.getDepotEntryId(),
+			BackgroundTaskConstants.STATUS_IN_PROGRESS, statusMessage,
+			_TASK_EXECUTOR_CLASS_NAME);
+
+		_testProcessActionWithUnavailableLogs(
+			_inProgressBackgroundTask, _depotEntry);
+
+		_noLogsBackgroundTask = _addBackgroundTask(
+			_company.getCompanyId(), true, _depotEntry.getDepotEntryId(),
+			BackgroundTaskConstants.STATUS_SUCCESSFUL, null,
+			_TASK_EXECUTOR_CLASS_NAME);
+
+		_testProcessActionWithUnavailableLogs(
+			_noLogsBackgroundTask, _depotEntry);
+
+		DepotEntry depotEntry = _addDepotEntry();
+
+		_deletedDepotEntryBackgroundTask = _addBackgroundTask(
+			_company.getCompanyId(), true, depotEntry.getDepotEntryId(),
+			BackgroundTaskConstants.STATUS_COMPLETED_WITH_ERRORS, statusMessage,
+			_TASK_EXECUTOR_CLASS_NAME);
+
+		_depotEntryLocalService.deleteDepotEntry(depotEntry);
+
+		_testProcessActionWithUnavailableLogs(
+			_deletedDepotEntryBackgroundTask, depotEntry);
+	}
+
+	@Test
 	public void testProcessActionWithoutPermission() throws Exception {
 		_depotEntry = _addDepotEntry();
 
@@ -102,7 +150,8 @@ public class OpenCMSMigrationLogsMVCActionCommandTest {
 	}
 
 	private BackgroundTask _addBackgroundTask(
-			long companyId, long depotEntryId, String taskExecutorClassName)
+			long companyId, boolean completed, long depotEntryId, int status,
+			String statusMessage, String taskExecutorClassName)
 		throws Exception {
 
 		BackgroundTask backgroundTask =
@@ -119,15 +168,24 @@ public class OpenCMSMigrationLogsMVCActionCommandTest {
 			HashMapBuilder.<String, Serializable>put(
 				"depotEntryId", depotEntryId
 			).build());
-		backgroundTask.setCompleted(true);
-		backgroundTask.setStatus(
-			BackgroundTaskConstants.STATUS_COMPLETED_WITH_ERRORS);
-		backgroundTask.setStatusMessage(
-			JSONUtil.put(
-				"errors", JSONUtil.put(RandomTestUtil.randomString())
-			).toString());
+		backgroundTask.setCompleted(completed);
+		backgroundTask.setStatus(status);
+		backgroundTask.setStatusMessage(statusMessage);
 
 		return _backgroundTaskLocalService.updateBackgroundTask(backgroundTask);
+	}
+
+	private BackgroundTask _addBackgroundTask(
+			long companyId, long depotEntryId, String taskExecutorClassName)
+		throws Exception {
+
+		return _addBackgroundTask(
+			companyId, true, depotEntryId,
+			BackgroundTaskConstants.STATUS_COMPLETED_WITH_ERRORS,
+			JSONUtil.put(
+				"errors", JSONUtil.put(RandomTestUtil.randomString())
+			).toString(),
+			taskExecutorClassName);
 	}
 
 	private DepotEntry _addDepotEntry() throws Exception {
@@ -140,6 +198,15 @@ public class OpenCMSMigrationLogsMVCActionCommandTest {
 			).build(),
 			DepotConstants.TYPE_SPACE,
 			ServiceContextTestUtil.getServiceContext(_company.getGroupId()));
+	}
+
+	private ObjectEntryFolder _fetchLogsObjectEntryFolder(
+		DepotEntry depotEntry) {
+
+		return _objectEntryFolderLocalService.
+			fetchObjectEntryFolderByExternalReferenceCode(
+				"CMS_MIGRATION_LOGS", depotEntry.getGroupId(),
+				_company.getCompanyId());
 	}
 
 	private JSONObject _processAction(
@@ -177,6 +244,21 @@ public class OpenCMSMigrationLogsMVCActionCommandTest {
 			mockHttpServletResponse.getContentAsString());
 	}
 
+	private void _testProcessActionWithUnavailableLogs(
+			BackgroundTask backgroundTask, DepotEntry depotEntry)
+		throws Exception {
+
+		JSONObject jsonObject = _processAction(
+			backgroundTask, PermissionThreadLocal.getPermissionChecker());
+
+		Assert.assertEquals(
+			_language.get(LocaleUtil.US, "cms-migration-logs-not-available"),
+			jsonObject.getString("error"));
+		Assert.assertFalse(jsonObject.has("folderURL"));
+
+		Assert.assertNull(_fetchLogsObjectEntryFolder(depotEntry));
+	}
+
 	private void _testProcessActionWithoutPermission(
 			BackgroundTask backgroundTask, PermissionChecker permissionChecker)
 		throws Exception {
@@ -191,11 +273,7 @@ public class OpenCMSMigrationLogsMVCActionCommandTest {
 			jsonObject.getString("error"));
 		Assert.assertFalse(jsonObject.has("folderURL"));
 
-		Assert.assertNull(
-			_objectEntryFolderLocalService.
-				fetchObjectEntryFolderByExternalReferenceCode(
-					"CMS_MIGRATION_LOGS", _depotEntry.getGroupId(),
-					_company.getCompanyId()));
+		Assert.assertNull(_fetchLogsObjectEntryFolder(_depotEntry));
 	}
 
 	private static final String _TASK_EXECUTOR_CLASS_NAME =
@@ -217,10 +295,16 @@ public class OpenCMSMigrationLogsMVCActionCommandTest {
 	private CounterLocalService _counterLocalService;
 
 	@DeleteAfterTestRun
+	private BackgroundTask _deletedDepotEntryBackgroundTask;
+
+	@DeleteAfterTestRun
 	private DepotEntry _depotEntry;
 
 	@Inject
 	private DepotEntryLocalService _depotEntryLocalService;
+
+	@DeleteAfterTestRun
+	private BackgroundTask _inProgressBackgroundTask;
 
 	@Inject
 	private JSONFactory _jsonFactory;
@@ -230,6 +314,9 @@ public class OpenCMSMigrationLogsMVCActionCommandTest {
 
 	@Inject(filter = "mvc.command.name=/cms_migration/open_cms_migration_logs")
 	private MVCActionCommand _mvcActionCommand;
+
+	@DeleteAfterTestRun
+	private BackgroundTask _noLogsBackgroundTask;
 
 	@Inject
 	private ObjectEntryFolderLocalService _objectEntryFolderLocalService;
