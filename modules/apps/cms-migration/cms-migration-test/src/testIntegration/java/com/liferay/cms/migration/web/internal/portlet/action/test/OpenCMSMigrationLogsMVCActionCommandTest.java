@@ -127,10 +127,7 @@ public class OpenCMSMigrationLogsMVCActionCommandTest {
 			objectEntryFolder.getParentObjectEntryFolderId());
 
 		Assert.assertEquals(
-			StringBundler.concat(
-				_pathFriendlyURLPublic, "/cms/e/view-folder/",
-				_portal.getClassNameId(ObjectEntryFolder.class),
-				StringPool.SLASH, objectEntryFolder.getObjectEntryFolderId()),
+			_getViewFolderURL(objectEntryFolder.getObjectEntryFolderId()),
 			folderURL);
 
 		ObjectEntry objectEntry = _fetchLogsObjectEntry(
@@ -178,6 +175,74 @@ public class OpenCMSMigrationLogsMVCActionCommandTest {
 		Assert.assertEquals(
 			objectEntryFolder.getObjectEntryFolderId(),
 			objectEntry.getObjectEntryFolderId());
+	}
+
+	@Test
+	public void testProcessActionWithObjectEntryFolderInTrash()
+		throws Exception {
+
+		_depotEntry = _addDepotEntry();
+
+		_backgroundTask = _addBackgroundTask(
+			_company.getCompanyId(), _depotEntry.getDepotEntryId(),
+			_TASK_EXECUTOR_CLASS_NAME);
+
+		_getFolderURL(_backgroundTask);
+
+		ObjectEntryFolder objectEntryFolder = _fetchLogsObjectEntryFolder(
+			_depotEntry);
+
+		ObjectEntry objectEntry = _fetchLogsObjectEntry(
+			_backgroundTask, _depotEntry);
+
+		_objectEntryFolderLocalService.moveObjectEntryFolderToTrash(
+			TestPropsValues.getUserId(), objectEntryFolder,
+			ServiceContextTestUtil.getServiceContext(_depotEntry.getGroupId()));
+
+		_otherBackgroundTask = _addBackgroundTask(
+			_company.getCompanyId(), _depotEntry.getDepotEntryId(),
+			_TASK_EXECUTOR_CLASS_NAME);
+
+		Assert.assertEquals(
+			_getViewFolderURL(objectEntryFolder.getObjectEntryFolderId()),
+			_getFolderURL(_otherBackgroundTask));
+
+		objectEntryFolder = _fetchLogsObjectEntryFolder(_depotEntry);
+
+		Assert.assertEquals(
+			_getFilesObjectEntryFolderId(_depotEntry),
+			objectEntryFolder.getParentObjectEntryFolderId());
+		Assert.assertEquals(
+			WorkflowConstants.STATUS_APPROVED, objectEntryFolder.getStatus());
+
+		_objectEntryFolderLocalService.moveObjectEntryFolderToTrash(
+			TestPropsValues.getUserId(), objectEntryFolder,
+			ServiceContextTestUtil.getServiceContext(_depotEntry.getGroupId()));
+
+		_objectEntryFolderLocalService.deleteObjectEntryFolder(
+			objectEntryFolder.getObjectEntryFolderId());
+
+		String folderURL = _getFolderURL(_backgroundTask);
+
+		ObjectEntryFolder addedObjectEntryFolder = _fetchLogsObjectEntryFolder(
+			_depotEntry);
+
+		Assert.assertNotEquals(
+			objectEntryFolder.getObjectEntryFolderId(),
+			addedObjectEntryFolder.getObjectEntryFolderId());
+		Assert.assertEquals(
+			_getViewFolderURL(addedObjectEntryFolder.getObjectEntryFolderId()),
+			folderURL);
+
+		ObjectEntry addedObjectEntry = _fetchLogsObjectEntry(
+			_backgroundTask, _depotEntry);
+
+		Assert.assertNotEquals(
+			objectEntry.getObjectEntryId(),
+			addedObjectEntry.getObjectEntryId());
+		Assert.assertEquals(
+			addedObjectEntryFolder.getObjectEntryFolderId(),
+			addedObjectEntry.getObjectEntryFolderId());
 	}
 
 	@Test
@@ -349,6 +414,13 @@ public class OpenCMSMigrationLogsMVCActionCommandTest {
 		Assert.assertFalse(jsonObject.toString(), jsonObject.has("error"));
 
 		return jsonObject.getString("folderURL");
+	}
+
+	private String _getViewFolderURL(long objectEntryFolderId) {
+		return StringBundler.concat(
+			_pathFriendlyURLPublic, "/cms/e/view-folder/",
+			_portal.getClassNameId(ObjectEntryFolder.class), StringPool.SLASH,
+			objectEntryFolderId);
 	}
 
 	private JSONObject _processAction(
