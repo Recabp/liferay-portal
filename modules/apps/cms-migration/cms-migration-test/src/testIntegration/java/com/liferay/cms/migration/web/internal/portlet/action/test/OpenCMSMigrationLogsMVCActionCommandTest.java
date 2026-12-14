@@ -24,12 +24,15 @@ import com.liferay.petra.string.StringPool;
 import com.liferay.portal.background.task.model.BackgroundTask;
 import com.liferay.portal.background.task.service.BackgroundTaskLocalService;
 import com.liferay.portal.kernel.backgroundtask.constants.BackgroundTaskConstants;
+import com.liferay.portal.kernel.exception.ModelListenerException;
 import com.liferay.portal.kernel.json.JSONFactory;
 import com.liferay.portal.kernel.json.JSONObject;
 import com.liferay.portal.kernel.json.JSONUtil;
 import com.liferay.portal.kernel.language.Language;
+import com.liferay.portal.kernel.model.BaseModelListener;
 import com.liferay.portal.kernel.model.Company;
 import com.liferay.portal.kernel.model.Layout;
+import com.liferay.portal.kernel.model.ModelListener;
 import com.liferay.portal.kernel.model.User;
 import com.liferay.portal.kernel.portlet.bridges.mvc.MVCActionCommand;
 import com.liferay.portal.kernel.repository.model.FileEntry;
@@ -48,14 +51,21 @@ import com.liferay.portal.kernel.test.util.ServiceContextTestUtil;
 import com.liferay.portal.kernel.test.util.TestPropsValues;
 import com.liferay.portal.kernel.test.util.UserTestUtil;
 import com.liferay.portal.kernel.theme.ThemeDisplay;
+import com.liferay.portal.kernel.transaction.Propagation;
+import com.liferay.portal.kernel.transaction.TransactionConfig;
+import com.liferay.portal.kernel.transaction.TransactionInvokerUtil;
 import com.liferay.portal.kernel.util.FileUtil;
 import com.liferay.portal.kernel.util.HashMapBuilder;
+import com.liferay.portal.kernel.util.HashMapDictionary;
 import com.liferay.portal.kernel.util.LocaleUtil;
 import com.liferay.portal.kernel.util.Portal;
 import com.liferay.portal.kernel.util.StringUtil;
 import com.liferay.portal.kernel.util.TimeZoneUtil;
 import com.liferay.portal.kernel.util.WebKeys;
 import com.liferay.portal.kernel.workflow.WorkflowConstants;
+import com.liferay.portal.test.log.LogCapture;
+import com.liferay.portal.test.log.LogEntry;
+import com.liferay.portal.test.log.LoggerTestUtil;
 import com.liferay.portal.test.rule.Inject;
 import com.liferay.portal.test.rule.LiferayIntegrationTestRule;
 import com.liferay.portal.test.rule.PermissionCheckerMethodTestRule;
@@ -72,6 +82,7 @@ import java.util.Date;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 
 import org.junit.Assert;
 import org.junit.Before;
@@ -79,6 +90,11 @@ import org.junit.ClassRule;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.runner.RunWith;
+
+import org.osgi.framework.Bundle;
+import org.osgi.framework.BundleContext;
+import org.osgi.framework.FrameworkUtil;
+import org.osgi.framework.ServiceRegistration;
 
 import org.springframework.mock.web.MockHttpServletResponse;
 
@@ -226,6 +242,56 @@ public class OpenCMSMigrationLogsMVCActionCommandTest {
 				",\"a\rb\"\r\n", error, ",\"line1\nline2\"\r\n",
 				_language.get(LocaleUtil.BRAZIL, "warning"), ",warning\r\n"),
 			new String(bytes, 3, bytes.length - 3, StandardCharsets.UTF_8));
+	}
+
+	@Test
+	public void testProcessActionConcurrently() throws Exception {
+		_depotEntry = _addDepotEntry();
+
+		_backgroundTask = _addBackgroundTask(
+			_company.getCompanyId(), _depotEntry.getDepotEntryId(),
+			_TASK_EXECUTOR_CLASS_NAME);
+
+		TestObjectEntryFolderModelListener testObjectEntryFolderModelListener =
+			new TestObjectEntryFolderModelListener();
+
+		Bundle bundle = FrameworkUtil.getBundle(
+			OpenCMSMigrationLogsMVCActionCommandTest.class);
+
+		BundleContext bundleContext = bundle.getBundleContext();
+
+		ServiceRegistration<?> serviceRegistration =
+			bundleContext.registerService(
+				ModelListener.class, testObjectEntryFolderModelListener,
+				new HashMapDictionary<>());
+
+		try (LogCapture logCapture = LoggerTestUtil.configureLog4JLogger(
+				"org.hibernate.engine.jdbc.spi.SqlExceptionHelper",
+				LoggerTestUtil.ERROR)) {
+
+			String folderURL = _getFolderURL(_backgroundTask);
+
+			List<LogEntry> logEntries = logCapture.getLogEntries();
+
+			Assert.assertFalse(logEntries.isEmpty());
+
+			ObjectEntryFolder objectEntryFolder =
+				testObjectEntryFolderModelListener.getObjectEntryFolder();
+
+			Assert.assertEquals(
+				_getViewFolderURL(objectEntryFolder.getObjectEntryFolderId()),
+				folderURL);
+
+			ObjectEntry objectEntry = _fetchLogsObjectEntry(
+				_backgroundTask, _depotEntry);
+
+			Assert.assertEquals(
+				objectEntryFolder.getObjectEntryFolderId(),
+				objectEntry.getObjectEntryFolderId());
+		}
+		finally {
+			serviceRegistration.unregister();
+		}
 	}
 
 	@Test
@@ -576,8 +642,16 @@ public class OpenCMSMigrationLogsMVCActionCommandTest {
 			DepotEntry depotEntry, String name)
 		throws Exception {
 
+		return _addObjectEntryFolder(
+			depotEntry, RandomTestUtil.randomString(), name);
+	}
+
+	private ObjectEntryFolder _addObjectEntryFolder(
+			DepotEntry depotEntry, String externalReferenceCode, String name)
+		throws Exception {
+
 		return _objectEntryFolderLocalService.addObjectEntryFolder(
-			RandomTestUtil.randomString(), depotEntry.getGroupId(),
+			externalReferenceCode, depotEntry.getGroupId(),
 			TestPropsValues.getUserId(),
 			_getFilesObjectEntryFolderId(depotEntry), StringPool.BLANK,
 			HashMapBuilder.put(
@@ -771,6 +845,10 @@ public class OpenCMSMigrationLogsMVCActionCommandTest {
 		"com.liferay.cms.migration.web.internal.background.task." +
 			"CMSMigrationBackgroundTaskExecutor";
 
+	private static final TransactionConfig _transactionConfig =
+		TransactionConfig.Factory.create(
+			Propagation.REQUIRES_NEW, new Class<?>[] {Exception.class});
+
 	@DeleteAfterTestRun
 	private BackgroundTask _backgroundTask;
 
@@ -849,5 +927,44 @@ public class OpenCMSMigrationLogsMVCActionCommandTest {
 
 	@DeleteAfterTestRun
 	private User _user;
+
+	private class TestObjectEntryFolderModelListener
+		extends BaseModelListener<ObjectEntryFolder> {
+
+		public ObjectEntryFolder getObjectEntryFolder() {
+			return _objectEntryFolder;
+		}
+
+		@Override
+		public void onBeforeCreate(ObjectEntryFolder objectEntryFolder)
+			throws ModelListenerException {
+
+			if (_invoked ||
+				(objectEntryFolder.getGroupId() != _depotEntry.getGroupId()) ||
+				!Objects.equals(
+					objectEntryFolder.getExternalReferenceCode(),
+					"CMS_MIGRATION_LOGS")) {
+
+				return;
+			}
+
+			_invoked = true;
+
+			try {
+				_objectEntryFolder = TransactionInvokerUtil.invoke(
+					_transactionConfig,
+					() -> _addObjectEntryFolder(
+						_depotEntry, "CMS_MIGRATION_LOGS",
+						RandomTestUtil.randomString()));
+			}
+			catch (Throwable throwable) {
+				throw new ModelListenerException(throwable);
+			}
+		}
+
+		private boolean _invoked;
+		private ObjectEntryFolder _objectEntryFolder;
+
+	}
 
 }
