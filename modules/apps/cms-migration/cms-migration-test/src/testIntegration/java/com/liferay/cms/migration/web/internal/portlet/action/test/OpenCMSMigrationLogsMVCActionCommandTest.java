@@ -51,6 +51,7 @@ import com.liferay.portal.kernel.theme.ThemeDisplay;
 import com.liferay.portal.kernel.util.HashMapBuilder;
 import com.liferay.portal.kernel.util.LocaleUtil;
 import com.liferay.portal.kernel.util.Portal;
+import com.liferay.portal.kernel.util.StringUtil;
 import com.liferay.portal.kernel.util.TimeZoneUtil;
 import com.liferay.portal.kernel.util.WebKeys;
 import com.liferay.portal.kernel.workflow.WorkflowConstants;
@@ -175,6 +176,51 @@ public class OpenCMSMigrationLogsMVCActionCommandTest {
 		Assert.assertEquals(
 			objectEntryFolder.getObjectEntryFolderId(),
 			objectEntry.getObjectEntryFolderId());
+	}
+
+	@Test
+	public void testProcessActionWithDuplicateObjectEntryFolderName()
+		throws Exception {
+
+		_depotEntry = _addDepotEntry();
+
+		String name = _language.get(
+			_portal.getSiteDefaultLocale(_depotEntry.getGroupId()),
+			"cms-migration-logs");
+
+		_addObjectEntryFolder(_depotEntry, name);
+
+		_backgroundTask = _addBackgroundTask(
+			_company.getCompanyId(), _depotEntry.getDepotEntryId(),
+			_TASK_EXECUTOR_CLASS_NAME);
+
+		_getFolderURL(_backgroundTask);
+
+		ObjectEntryFolder objectEntryFolder = _fetchLogsObjectEntryFolder(
+			_depotEntry);
+
+		Assert.assertEquals(
+			StringUtil.appendParentheticalSuffix(
+				name, _language.get(LocaleUtil.getSiteDefault(), "copy")),
+			objectEntryFolder.getName());
+
+		_otherDepotEntry = _addDepotEntry();
+
+		_objectEntryFolderLocalService.moveObjectEntryFolderToTrash(
+			TestPropsValues.getUserId(),
+			_addObjectEntryFolder(_otherDepotEntry, name),
+			ServiceContextTestUtil.getServiceContext(
+				_otherDepotEntry.getGroupId()));
+
+		_otherBackgroundTask = _addBackgroundTask(
+			_company.getCompanyId(), _otherDepotEntry.getDepotEntryId(),
+			_TASK_EXECUTOR_CLASS_NAME);
+
+		_getFolderURL(_otherBackgroundTask);
+
+		objectEntryFolder = _fetchLogsObjectEntryFolder(_otherDepotEntry);
+
+		Assert.assertEquals(name, objectEntryFolder.getName());
 	}
 
 	@Test
@@ -428,6 +474,21 @@ public class OpenCMSMigrationLogsMVCActionCommandTest {
 			ServiceContextTestUtil.getServiceContext(_company.getGroupId()));
 	}
 
+	private ObjectEntryFolder _addObjectEntryFolder(
+			DepotEntry depotEntry, String name)
+		throws Exception {
+
+		return _objectEntryFolderLocalService.addObjectEntryFolder(
+			RandomTestUtil.randomString(), depotEntry.getGroupId(),
+			TestPropsValues.getUserId(),
+			_getFilesObjectEntryFolderId(depotEntry), StringPool.BLANK,
+			HashMapBuilder.put(
+				LocaleUtil.getDefault(), name
+			).build(),
+			name,
+			ServiceContextTestUtil.getServiceContext(depotEntry.getGroupId()));
+	}
+
 	private ObjectEntry _fetchLogsObjectEntry(
 			BackgroundTask backgroundTask, DepotEntry depotEntry)
 		throws Exception {
@@ -625,6 +686,9 @@ public class OpenCMSMigrationLogsMVCActionCommandTest {
 
 	@DeleteAfterTestRun
 	private BackgroundTask _otherCompanyBackgroundTask;
+
+	@DeleteAfterTestRun
+	private DepotEntry _otherDepotEntry;
 
 	@DeleteAfterTestRun
 	private BackgroundTask _otherExecutorBackgroundTask;
