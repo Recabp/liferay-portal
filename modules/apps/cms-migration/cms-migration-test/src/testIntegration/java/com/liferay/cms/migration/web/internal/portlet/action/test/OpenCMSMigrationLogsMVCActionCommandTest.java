@@ -246,6 +246,64 @@ public class OpenCMSMigrationLogsMVCActionCommandTest {
 	}
 
 	@Test
+	public void testProcessActionWithObjectEntryInTrash() throws Exception {
+		_depotEntry = _addDepotEntry();
+
+		_backgroundTask = _addBackgroundTask(
+			_company.getCompanyId(), _depotEntry.getDepotEntryId(),
+			_TASK_EXECUTOR_CLASS_NAME);
+
+		String folderURL = _getFolderURL(_backgroundTask);
+
+		ObjectEntry objectEntry = _fetchLogsObjectEntry(
+			_backgroundTask, _depotEntry);
+
+		_objectEntryLocalService.moveObjectEntryToTrash(
+			TestPropsValues.getUserId(), objectEntry,
+			ServiceContextTestUtil.getServiceContext(_depotEntry.getGroupId()));
+
+		Assert.assertEquals(folderURL, _getFolderURL(_backgroundTask));
+
+		ObjectEntry restoredObjectEntry = _fetchLogsObjectEntry(
+			_backgroundTask, _depotEntry);
+
+		Assert.assertEquals(
+			objectEntry.getObjectEntryId(),
+			restoredObjectEntry.getObjectEntryId());
+		Assert.assertFalse(restoredObjectEntry.isInTrash());
+
+		_objectEntryLocalService.moveObjectEntryToTrash(
+			TestPropsValues.getUserId(), restoredObjectEntry,
+			ServiceContextTestUtil.getServiceContext(_depotEntry.getGroupId()));
+
+		_objectEntryLocalService.deleteObjectEntry(
+			restoredObjectEntry.getObjectEntryId());
+
+		Assert.assertEquals(folderURL, _getFolderURL(_backgroundTask));
+
+		ObjectEntry addedObjectEntry = _fetchLogsObjectEntry(
+			_backgroundTask, _depotEntry);
+
+		Assert.assertNotEquals(
+			objectEntry.getObjectEntryId(),
+			addedObjectEntry.getObjectEntryId());
+		Assert.assertFalse(addedObjectEntry.isInTrash());
+
+		FileEntry fileEntry =
+			_dlAppLocalService.getFileEntryByExternalReferenceCode(
+				"CMS_MIGRATION_LOG_" + _backgroundTask.getBackgroundTaskId(),
+				_depotEntry.getGroupId());
+
+		Map<String, Serializable> values = objectEntry.getValues();
+
+		Assert.assertNotEquals(values.get("file"), fileEntry.getFileEntryId());
+
+		values = addedObjectEntry.getValues();
+
+		Assert.assertEquals(fileEntry.getFileEntryId(), values.get("file"));
+	}
+
+	@Test
 	public void testProcessActionWithUnavailableLogs() throws Exception {
 		_depotEntry = _addDepotEntry();
 
