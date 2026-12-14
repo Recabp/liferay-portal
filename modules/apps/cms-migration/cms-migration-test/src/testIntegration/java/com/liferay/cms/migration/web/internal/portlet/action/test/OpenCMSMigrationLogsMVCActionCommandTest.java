@@ -48,6 +48,7 @@ import com.liferay.portal.kernel.test.util.ServiceContextTestUtil;
 import com.liferay.portal.kernel.test.util.TestPropsValues;
 import com.liferay.portal.kernel.test.util.UserTestUtil;
 import com.liferay.portal.kernel.theme.ThemeDisplay;
+import com.liferay.portal.kernel.util.FileUtil;
 import com.liferay.portal.kernel.util.HashMapBuilder;
 import com.liferay.portal.kernel.util.LocaleUtil;
 import com.liferay.portal.kernel.util.Portal;
@@ -60,6 +61,8 @@ import com.liferay.portal.test.rule.LiferayIntegrationTestRule;
 import com.liferay.portal.test.rule.PermissionCheckerMethodTestRule;
 
 import java.io.Serializable;
+
+import java.nio.charset.StandardCharsets;
 
 import java.util.Arrays;
 import java.util.Date;
@@ -176,6 +179,49 @@ public class OpenCMSMigrationLogsMVCActionCommandTest {
 		Assert.assertEquals(
 			objectEntryFolder.getObjectEntryFolderId(),
 			objectEntry.getObjectEntryFolderId());
+	}
+
+	@Test
+	public void testProcessActionCSV() throws Exception {
+		_depotEntry = _addDepotEntry();
+
+		GroupTestUtil.updateDisplaySettings(
+			_depotEntry.getGroupId(),
+			Arrays.asList(LocaleUtil.BRAZIL, LocaleUtil.US), LocaleUtil.BRAZIL);
+
+		_backgroundTask = _addBackgroundTask(
+			_company.getCompanyId(), true, _depotEntry.getDepotEntryId(),
+			BackgroundTaskConstants.STATUS_COMPLETED_WITH_ERRORS,
+			JSONUtil.put(
+				"errors",
+				JSONUtil.putAll(
+					"a,b", "say \"hi\"", "=1+1", "+1", "-1", "@x", "\tx", "\rx",
+					"a\rb", "line1\nline2")
+			).put(
+				"warnings", JSONUtil.put("warning")
+			).toString(),
+			_TASK_EXECUTOR_CLASS_NAME);
+
+		_getFolderURL(_backgroundTask);
+
+		byte[] bytes = _getCSVBytes(_backgroundTask, _depotEntry);
+
+		Assert.assertArrayEquals(
+			new byte[] {(byte)0xEF, (byte)0xBB, (byte)0xBF},
+			Arrays.copyOf(bytes, 3));
+
+		String error = _language.get(LocaleUtil.BRAZIL, "error");
+
+		Assert.assertEquals(
+			StringBundler.concat(
+				_language.get(LocaleUtil.BRAZIL, "type"), ",",
+				_language.get(LocaleUtil.BRAZIL, "message"), "\r\n", error,
+				",\"a,b\"\r\n", error, ",\"say \"\"hi\"\"\"\r\n", error,
+				",'=1+1\r\n", error, ",'+1\r\n", error, ",'-1\r\n", error,
+				",'@x\r\n", error, ",'\tx\r\n", error, ",\"'\rx\"\r\n", error,
+				",\"a\rb\"\r\n", error, ",\"line1\nline2\"\r\n",
+				_language.get(LocaleUtil.BRAZIL, "warning"), ",warning\r\n"),
+			new String(bytes, 3, bytes.length - 3, StandardCharsets.UTF_8));
 	}
 
 	@Test
@@ -542,6 +588,18 @@ public class OpenCMSMigrationLogsMVCActionCommandTest {
 			fetchObjectEntryFolderByExternalReferenceCode(
 				"CMS_MIGRATION_LOGS", depotEntry.getGroupId(),
 				_company.getCompanyId());
+	}
+
+	private byte[] _getCSVBytes(
+			BackgroundTask backgroundTask, DepotEntry depotEntry)
+		throws Exception {
+
+		FileEntry fileEntry =
+			_dlAppLocalService.getFileEntryByExternalReferenceCode(
+				"CMS_MIGRATION_LOG_" + backgroundTask.getBackgroundTaskId(),
+				depotEntry.getGroupId());
+
+		return FileUtil.getBytes(fileEntry.getContentStream());
 	}
 
 	private long _getFilesObjectEntryFolderId(DepotEntry depotEntry)
