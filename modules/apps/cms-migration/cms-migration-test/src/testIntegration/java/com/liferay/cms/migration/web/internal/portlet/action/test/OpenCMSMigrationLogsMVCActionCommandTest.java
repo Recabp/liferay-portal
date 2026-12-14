@@ -224,6 +224,38 @@ public class OpenCMSMigrationLogsMVCActionCommandTest {
 	}
 
 	@Test
+	public void testProcessActionWithMovedObjectEntry() throws Exception {
+		_depotEntry = _addDepotEntry();
+
+		_backgroundTask = _addBackgroundTask(
+			_company.getCompanyId(), _depotEntry.getDepotEntryId(),
+			_TASK_EXECUTOR_CLASS_NAME);
+
+		_getFolderURL(_backgroundTask);
+
+		ObjectEntry objectEntry = _fetchLogsObjectEntry(
+			_backgroundTask, _depotEntry);
+
+		ObjectEntryFolder objectEntryFolder = _addObjectEntryFolder(
+			_depotEntry, RandomTestUtil.randomString());
+
+		_objectEntryLocalService.moveObjectEntry(
+			TestPropsValues.getUserId(), objectEntry.getObjectEntryId(),
+			objectEntryFolder.getObjectEntryFolderId(), objectEntry.getValues(),
+			ServiceContextTestUtil.getServiceContext(_depotEntry.getGroupId()));
+
+		Assert.assertEquals(
+			_getViewFolderURL(objectEntryFolder.getObjectEntryFolderId()),
+			_getFolderURL(_backgroundTask));
+
+		objectEntry = _fetchLogsObjectEntry(_backgroundTask, _depotEntry);
+
+		Assert.assertEquals(
+			objectEntryFolder.getObjectEntryFolderId(),
+			objectEntry.getObjectEntryFolderId());
+	}
+
+	@Test
 	public void testProcessActionWithObjectEntryFolderInTrash()
 		throws Exception {
 
