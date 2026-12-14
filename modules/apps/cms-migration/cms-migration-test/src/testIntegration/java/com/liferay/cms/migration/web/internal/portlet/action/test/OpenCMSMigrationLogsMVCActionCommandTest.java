@@ -10,8 +10,17 @@ import com.liferay.counter.kernel.service.CounterLocalService;
 import com.liferay.depot.constants.DepotConstants;
 import com.liferay.depot.model.DepotEntry;
 import com.liferay.depot.service.DepotEntryLocalService;
+import com.liferay.document.library.kernel.service.DLAppLocalService;
+import com.liferay.layout.test.util.LayoutTestUtil;
+import com.liferay.object.constants.ObjectEntryFolderConstants;
+import com.liferay.object.model.ObjectDefinition;
+import com.liferay.object.model.ObjectEntry;
 import com.liferay.object.model.ObjectEntryFolder;
+import com.liferay.object.service.ObjectDefinitionLocalService;
 import com.liferay.object.service.ObjectEntryFolderLocalService;
+import com.liferay.object.service.ObjectEntryLocalService;
+import com.liferay.petra.string.StringBundler;
+import com.liferay.petra.string.StringPool;
 import com.liferay.portal.background.task.model.BackgroundTask;
 import com.liferay.portal.background.task.service.BackgroundTaskLocalService;
 import com.liferay.portal.kernel.backgroundtask.constants.BackgroundTaskConstants;
@@ -20,16 +29,20 @@ import com.liferay.portal.kernel.json.JSONObject;
 import com.liferay.portal.kernel.json.JSONUtil;
 import com.liferay.portal.kernel.language.Language;
 import com.liferay.portal.kernel.model.Company;
+import com.liferay.portal.kernel.model.Layout;
 import com.liferay.portal.kernel.model.User;
 import com.liferay.portal.kernel.portlet.bridges.mvc.MVCActionCommand;
+import com.liferay.portal.kernel.repository.model.FileEntry;
 import com.liferay.portal.kernel.security.permission.PermissionChecker;
 import com.liferay.portal.kernel.security.permission.PermissionCheckerFactoryUtil;
 import com.liferay.portal.kernel.security.permission.PermissionThreadLocal;
 import com.liferay.portal.kernel.service.CompanyLocalService;
+import com.liferay.portal.kernel.service.GroupLocalService;
 import com.liferay.portal.kernel.test.portlet.MockLiferayPortletActionRequest;
 import com.liferay.portal.kernel.test.portlet.MockLiferayPortletActionResponse;
 import com.liferay.portal.kernel.test.rule.AggregateTestRule;
 import com.liferay.portal.kernel.test.rule.DeleteAfterTestRun;
+import com.liferay.portal.kernel.test.util.GroupTestUtil;
 import com.liferay.portal.kernel.test.util.RandomTestUtil;
 import com.liferay.portal.kernel.test.util.ServiceContextTestUtil;
 import com.liferay.portal.kernel.test.util.TestPropsValues;
@@ -37,15 +50,20 @@ import com.liferay.portal.kernel.test.util.UserTestUtil;
 import com.liferay.portal.kernel.theme.ThemeDisplay;
 import com.liferay.portal.kernel.util.HashMapBuilder;
 import com.liferay.portal.kernel.util.LocaleUtil;
+import com.liferay.portal.kernel.util.Portal;
 import com.liferay.portal.kernel.util.TimeZoneUtil;
 import com.liferay.portal.kernel.util.WebKeys;
+import com.liferay.portal.kernel.workflow.WorkflowConstants;
 import com.liferay.portal.test.rule.Inject;
 import com.liferay.portal.test.rule.LiferayIntegrationTestRule;
 import com.liferay.portal.test.rule.PermissionCheckerMethodTestRule;
 
 import java.io.Serializable;
 
+import java.util.Arrays;
 import java.util.Date;
+import java.util.Locale;
+import java.util.Map;
 
 import org.junit.Assert;
 import org.junit.Before;
@@ -73,6 +91,93 @@ public class OpenCMSMigrationLogsMVCActionCommandTest {
 	public void setUp() throws Exception {
 		_company = _companyLocalService.getCompany(
 			TestPropsValues.getCompanyId());
+		_layout = LayoutTestUtil.addTypeContentLayout(
+			_groupLocalService.getGroup(TestPropsValues.getGroupId()));
+		_pathFriendlyURLPublic =
+			StringPool.SLASH + RandomTestUtil.randomString();
+	}
+
+	@Test
+	public void testProcessAction() throws Exception {
+		_depotEntry = _addDepotEntry();
+
+		GroupTestUtil.updateDisplaySettings(
+			_depotEntry.getGroupId(),
+			Arrays.asList(LocaleUtil.BRAZIL, LocaleUtil.US), LocaleUtil.BRAZIL);
+
+		_backgroundTask = _addBackgroundTask(
+			_company.getCompanyId(), _depotEntry.getDepotEntryId(),
+			_TASK_EXECUTOR_CLASS_NAME);
+
+		String folderURL = _getFolderURL(_backgroundTask);
+
+		ObjectEntryFolder objectEntryFolder = _fetchLogsObjectEntryFolder(
+			_depotEntry);
+
+		String name = _language.get(LocaleUtil.BRAZIL, "cms-migration-logs");
+
+		Map<Locale, String> labelMap = objectEntryFolder.getLabelMap();
+
+		Assert.assertEquals(name, labelMap.get(LocaleUtil.BRAZIL));
+
+		Assert.assertEquals(name, objectEntryFolder.getName());
+
+		Assert.assertEquals(
+			_getFilesObjectEntryFolderId(_depotEntry),
+			objectEntryFolder.getParentObjectEntryFolderId());
+
+		Assert.assertEquals(
+			StringBundler.concat(
+				_pathFriendlyURLPublic, "/cms/e/view-folder/",
+				_portal.getClassNameId(ObjectEntryFolder.class),
+				StringPool.SLASH, objectEntryFolder.getObjectEntryFolderId()),
+			folderURL);
+
+		ObjectEntry objectEntry = _fetchLogsObjectEntry(
+			_backgroundTask, _depotEntry);
+
+		Assert.assertEquals(
+			LocaleUtil.toLanguageId(LocaleUtil.BRAZIL),
+			objectEntry.getDefaultLanguageId());
+		Assert.assertEquals(
+			objectEntryFolder.getObjectEntryFolderId(),
+			objectEntry.getObjectEntryFolderId());
+		Assert.assertEquals(
+			WorkflowConstants.STATUS_APPROVED, objectEntry.getStatus());
+
+		Map<String, Serializable> values = objectEntry.getValues();
+
+		FileEntry fileEntry =
+			_dlAppLocalService.getFileEntryByExternalReferenceCode(
+				"CMS_MIGRATION_LOG_" + _backgroundTask.getBackgroundTaskId(),
+				_depotEntry.getGroupId());
+
+		Assert.assertEquals(fileEntry.getFileEntryId(), values.get("file"));
+
+		Assert.assertEquals(folderURL, _getFolderURL(_backgroundTask));
+
+		ObjectEntry reusedObjectEntry = _fetchLogsObjectEntry(
+			_backgroundTask, _depotEntry);
+
+		Assert.assertEquals(
+			objectEntry.getObjectEntryId(),
+			reusedObjectEntry.getObjectEntryId());
+
+		values = reusedObjectEntry.getValues();
+
+		Assert.assertEquals(fileEntry.getFileEntryId(), values.get("file"));
+
+		_otherBackgroundTask = _addBackgroundTask(
+			_company.getCompanyId(), _depotEntry.getDepotEntryId(),
+			_TASK_EXECUTOR_CLASS_NAME);
+
+		Assert.assertEquals(folderURL, _getFolderURL(_otherBackgroundTask));
+
+		objectEntry = _fetchLogsObjectEntry(_otherBackgroundTask, _depotEntry);
+
+		Assert.assertEquals(
+			objectEntryFolder.getObjectEntryFolderId(),
+			objectEntry.getObjectEntryFolderId());
 	}
 
 	@Test
@@ -200,6 +305,20 @@ public class OpenCMSMigrationLogsMVCActionCommandTest {
 			ServiceContextTestUtil.getServiceContext(_company.getGroupId()));
 	}
 
+	private ObjectEntry _fetchLogsObjectEntry(
+			BackgroundTask backgroundTask, DepotEntry depotEntry)
+		throws Exception {
+
+		ObjectDefinition objectDefinition =
+			_objectDefinitionLocalService.
+				getObjectDefinitionByExternalReferenceCode(
+					"L_CMS_BASIC_DOCUMENT", _company.getCompanyId());
+
+		return _objectEntryLocalService.fetchObjectEntry(
+			"CMS_MIGRATION_LOG_" + backgroundTask.getBackgroundTaskId(),
+			depotEntry.getGroupId(), objectDefinition.getObjectDefinitionId());
+	}
+
 	private ObjectEntryFolder _fetchLogsObjectEntryFolder(
 		DepotEntry depotEntry) {
 
@@ -207,6 +326,29 @@ public class OpenCMSMigrationLogsMVCActionCommandTest {
 			fetchObjectEntryFolderByExternalReferenceCode(
 				"CMS_MIGRATION_LOGS", depotEntry.getGroupId(),
 				_company.getCompanyId());
+	}
+
+	private long _getFilesObjectEntryFolderId(DepotEntry depotEntry)
+		throws Exception {
+
+		ObjectEntryFolder objectEntryFolder =
+			_objectEntryFolderLocalService.
+				getObjectEntryFolderByExternalReferenceCode(
+					ObjectEntryFolderConstants.EXTERNAL_REFERENCE_CODE_FILES,
+					depotEntry.getGroupId(), _company.getCompanyId());
+
+		return objectEntryFolder.getObjectEntryFolderId();
+	}
+
+	private String _getFolderURL(BackgroundTask backgroundTask)
+		throws Exception {
+
+		JSONObject jsonObject = _processAction(
+			backgroundTask, PermissionThreadLocal.getPermissionChecker());
+
+		Assert.assertFalse(jsonObject.toString(), jsonObject.has("error"));
+
+		return jsonObject.getString("folderURL");
 	}
 
 	private JSONObject _processAction(
@@ -219,9 +361,18 @@ public class OpenCMSMigrationLogsMVCActionCommandTest {
 		ThemeDisplay themeDisplay = new ThemeDisplay();
 
 		themeDisplay.setCompany(_company);
+		themeDisplay.setLayout(_layout);
+		themeDisplay.setLayoutSet(_layout.getLayoutSet());
 		themeDisplay.setLocale(LocaleUtil.US);
+		themeDisplay.setPathFriendlyURLPublic(_pathFriendlyURLPublic);
 		themeDisplay.setPermissionChecker(permissionChecker);
+		themeDisplay.setPlid(_layout.getPlid());
+		themeDisplay.setRequest(
+			mockLiferayPortletActionRequest.getHttpServletRequest());
+		themeDisplay.setScopeGroupId(_layout.getGroupId());
+		themeDisplay.setSiteGroupId(_layout.getGroupId());
 		themeDisplay.setTimeZone(TimeZoneUtil.getDefault());
+		themeDisplay.setUser(TestPropsValues.getUser());
 
 		mockLiferayPortletActionRequest.setAttribute(
 			WebKeys.THEME_DISPLAY, themeDisplay);
@@ -229,6 +380,9 @@ public class OpenCMSMigrationLogsMVCActionCommandTest {
 		mockLiferayPortletActionRequest.setParameter(
 			"backgroundTaskId",
 			String.valueOf(backgroundTask.getBackgroundTaskId()));
+		mockLiferayPortletActionRequest.setParameter(
+			"workflowAction",
+			String.valueOf(WorkflowConstants.ACTION_SAVE_DRAFT));
 
 		MockLiferayPortletActionResponse mockLiferayPortletActionResponse =
 			new MockLiferayPortletActionResponse();
@@ -303,6 +457,12 @@ public class OpenCMSMigrationLogsMVCActionCommandTest {
 	@Inject
 	private DepotEntryLocalService _depotEntryLocalService;
 
+	@Inject
+	private DLAppLocalService _dlAppLocalService;
+
+	@Inject
+	private GroupLocalService _groupLocalService;
+
 	@DeleteAfterTestRun
 	private BackgroundTask _inProgressBackgroundTask;
 
@@ -312,6 +472,9 @@ public class OpenCMSMigrationLogsMVCActionCommandTest {
 	@Inject
 	private Language _language;
 
+	@DeleteAfterTestRun
+	private Layout _layout;
+
 	@Inject(filter = "mvc.command.name=/cms_migration/open_cms_migration_logs")
 	private MVCActionCommand _mvcActionCommand;
 
@@ -319,13 +482,27 @@ public class OpenCMSMigrationLogsMVCActionCommandTest {
 	private BackgroundTask _noLogsBackgroundTask;
 
 	@Inject
+	private ObjectDefinitionLocalService _objectDefinitionLocalService;
+
+	@Inject
 	private ObjectEntryFolderLocalService _objectEntryFolderLocalService;
+
+	@Inject
+	private ObjectEntryLocalService _objectEntryLocalService;
+
+	@DeleteAfterTestRun
+	private BackgroundTask _otherBackgroundTask;
 
 	@DeleteAfterTestRun
 	private BackgroundTask _otherCompanyBackgroundTask;
 
 	@DeleteAfterTestRun
 	private BackgroundTask _otherExecutorBackgroundTask;
+
+	private String _pathFriendlyURLPublic;
+
+	@Inject
+	private Portal _portal;
 
 	@DeleteAfterTestRun
 	private User _user;
