@@ -64,8 +64,12 @@ import java.io.Serializable;
 
 import java.nio.charset.StandardCharsets;
 
+import java.time.Instant;
+
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Date;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 
@@ -222,6 +226,22 @@ public class OpenCMSMigrationLogsMVCActionCommandTest {
 				",\"a\rb\"\r\n", error, ",\"line1\nline2\"\r\n",
 				_language.get(LocaleUtil.BRAZIL, "warning"), ",warning\r\n"),
 			new String(bytes, 3, bytes.length - 3, StandardCharsets.UTF_8));
+	}
+
+	@Test
+	public void testProcessActionFileName() throws Exception {
+		_depotEntry = _addDepotEntry();
+
+		_testProcessActionFileName(
+			"Migrac\u0327a\u0303o",
+			"cms-migration-migra\u00e7\u00e3o-2026-03-04-0206.csv");
+		_testProcessActionFileName(
+			"\u0939\u093F\u0928\u094D\u0926\u0940 \u0938\u093E\u0907\u091F",
+			"cms-migration-\u0939\u093F\u0928\u094D\u0926\u0940-" +
+				"\u0938\u093E\u0907\u091F-2026-03-04-0206.csv");
+		_testProcessActionFileName(
+			"--Site, 2026!--", "cms-migration-site-2026-2026-03-04-0206.csv");
+		_testProcessActionFileName("!!!", "cms-migration-2026-03-04-0206.csv");
 	}
 
 	@Test
@@ -652,7 +672,7 @@ public class OpenCMSMigrationLogsMVCActionCommandTest {
 			mockLiferayPortletActionRequest.getHttpServletRequest());
 		themeDisplay.setScopeGroupId(_layout.getGroupId());
 		themeDisplay.setSiteGroupId(_layout.getGroupId());
-		themeDisplay.setTimeZone(TimeZoneUtil.getDefault());
+		themeDisplay.setTimeZone(TimeZoneUtil.getTimeZone("America/Sao_Paulo"));
 		themeDisplay.setUser(TestPropsValues.getUser());
 
 		mockLiferayPortletActionRequest.setAttribute(
@@ -677,6 +697,42 @@ public class OpenCMSMigrationLogsMVCActionCommandTest {
 
 		return _jsonFactory.createJSONObject(
 			mockHttpServletResponse.getContentAsString());
+	}
+
+	private void _testProcessActionFileName(
+			String name, String expectedFileName)
+		throws Exception {
+
+		BackgroundTask backgroundTask = _addBackgroundTask(
+			_company.getCompanyId(), _depotEntry.getDepotEntryId(),
+			_TASK_EXECUTOR_CLASS_NAME);
+
+		backgroundTask.setCreateDate(
+			Date.from(Instant.parse("2026-03-04T05:06:00Z")));
+		backgroundTask.setName(name);
+
+		backgroundTask = _backgroundTaskLocalService.updateBackgroundTask(
+			backgroundTask);
+
+		_backgroundTasks.add(backgroundTask);
+
+		_getFolderURL(backgroundTask);
+
+		FileEntry fileEntry =
+			_dlAppLocalService.getFileEntryByExternalReferenceCode(
+				"CMS_MIGRATION_LOG_" + backgroundTask.getBackgroundTaskId(),
+				_depotEntry.getGroupId());
+
+		Assert.assertEquals(expectedFileName, fileEntry.getFileName());
+
+		ObjectEntry objectEntry = _fetchLogsObjectEntry(
+			backgroundTask, _depotEntry);
+
+		Assert.assertEquals(
+			expectedFileName,
+			objectEntry.getTitleValue(
+				LocaleUtil.toLanguageId(
+					_portal.getSiteDefaultLocale(_depotEntry.getGroupId()))));
 	}
 
 	private void _testProcessActionWithUnavailableLogs(
@@ -720,6 +776,9 @@ public class OpenCMSMigrationLogsMVCActionCommandTest {
 
 	@Inject
 	private BackgroundTaskLocalService _backgroundTaskLocalService;
+
+	@DeleteAfterTestRun
+	private final List<BackgroundTask> _backgroundTasks = new ArrayList<>();
 
 	private Company _company;
 
