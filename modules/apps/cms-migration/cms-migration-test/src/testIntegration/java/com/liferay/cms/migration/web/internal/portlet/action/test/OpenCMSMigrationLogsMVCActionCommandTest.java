@@ -10,6 +10,7 @@ import com.liferay.counter.kernel.service.CounterLocalService;
 import com.liferay.depot.constants.DepotConstants;
 import com.liferay.depot.model.DepotEntry;
 import com.liferay.depot.service.DepotEntryLocalService;
+import com.liferay.document.library.kernel.model.DLFileEntry;
 import com.liferay.document.library.kernel.service.DLAppLocalService;
 import com.liferay.layout.test.util.LayoutTestUtil;
 import com.liferay.object.constants.ObjectEntryFolderConstants;
@@ -52,6 +53,7 @@ import com.liferay.portal.kernel.test.util.TestPropsValues;
 import com.liferay.portal.kernel.test.util.UserTestUtil;
 import com.liferay.portal.kernel.theme.ThemeDisplay;
 import com.liferay.portal.kernel.transaction.Propagation;
+import com.liferay.portal.kernel.transaction.TransactionCallbackUtil;
 import com.liferay.portal.kernel.transaction.TransactionConfig;
 import com.liferay.portal.kernel.transaction.TransactionInvokerUtil;
 import com.liferay.portal.kernel.util.FileUtil;
@@ -255,15 +257,8 @@ public class OpenCMSMigrationLogsMVCActionCommandTest {
 		TestObjectEntryFolderModelListener testObjectEntryFolderModelListener =
 			new TestObjectEntryFolderModelListener();
 
-		Bundle bundle = FrameworkUtil.getBundle(
-			OpenCMSMigrationLogsMVCActionCommandTest.class);
-
-		BundleContext bundleContext = bundle.getBundleContext();
-
-		ServiceRegistration<?> serviceRegistration =
-			bundleContext.registerService(
-				ModelListener.class, testObjectEntryFolderModelListener,
-				new HashMapDictionary<>());
+		ServiceRegistration<?> serviceRegistration = _registerModelListener(
+			testObjectEntryFolderModelListener);
 
 		try (LogCapture logCapture = LoggerTestUtil.configureLog4JLogger(
 				"org.hibernate.engine.jdbc.spi.SqlExceptionHelper",
@@ -288,6 +283,49 @@ public class OpenCMSMigrationLogsMVCActionCommandTest {
 			Assert.assertEquals(
 				objectEntryFolder.getObjectEntryFolderId(),
 				objectEntry.getObjectEntryFolderId());
+		}
+		finally {
+			serviceRegistration.unregister();
+		}
+
+		_otherBackgroundTask = _addBackgroundTask(
+			_company.getCompanyId(), _depotEntry.getDepotEntryId(),
+			_TASK_EXECUTOR_CLASS_NAME);
+
+		ObjectEntryFolder objectEntryFolder = _addObjectEntryFolder(
+			_depotEntry, RandomTestUtil.randomString());
+
+		TestDLFileEntryModelListener testDLFileEntryModelListener =
+			new TestDLFileEntryModelListener(
+				objectEntryFolder.getObjectEntryFolderId());
+
+		serviceRegistration = _registerModelListener(
+			testDLFileEntryModelListener);
+
+		try {
+			Assert.assertEquals(
+				_getViewFolderURL(objectEntryFolder.getObjectEntryFolderId()),
+				_getFolderURL(_otherBackgroundTask));
+
+			ObjectEntry objectEntry =
+				testDLFileEntryModelListener.getObjectEntry();
+
+			ObjectEntry logsObjectEntry = _fetchLogsObjectEntry(
+				_otherBackgroundTask, _depotEntry);
+
+			Assert.assertEquals(
+				objectEntry.getObjectEntryId(),
+				logsObjectEntry.getObjectEntryId());
+
+			FileEntry fileEntry =
+				_dlAppLocalService.getFileEntryByExternalReferenceCode(
+					"CMS_MIGRATION_LOG_" +
+						_otherBackgroundTask.getBackgroundTaskId(),
+					_depotEntry.getGroupId());
+
+			Map<String, Serializable> values = logsObjectEntry.getValues();
+
+			Assert.assertEquals(fileEntry.getFileEntryId(), values.get("file"));
 		}
 		finally {
 			serviceRegistration.unregister();
@@ -773,6 +811,18 @@ public class OpenCMSMigrationLogsMVCActionCommandTest {
 			mockHttpServletResponse.getContentAsString());
 	}
 
+	private ServiceRegistration<?> _registerModelListener(
+		ModelListener<?> modelListener) {
+
+		Bundle bundle = FrameworkUtil.getBundle(
+			OpenCMSMigrationLogsMVCActionCommandTest.class);
+
+		BundleContext bundleContext = bundle.getBundleContext();
+
+		return bundleContext.registerService(
+			ModelListener.class, modelListener, new HashMapDictionary<>());
+	}
+
 	private void _testProcessActionFileName(
 			String name, String expectedFileName)
 		throws Exception {
@@ -927,6 +977,76 @@ public class OpenCMSMigrationLogsMVCActionCommandTest {
 
 	@DeleteAfterTestRun
 	private User _user;
+
+	private class TestDLFileEntryModelListener
+		extends BaseModelListener<DLFileEntry> {
+
+		public ObjectEntry getObjectEntry() {
+			return _objectEntry;
+		}
+
+		@Override
+		public void onAfterCreate(DLFileEntry dlFileEntry)
+			throws ModelListenerException {
+
+			if (_invoked ||
+				(dlFileEntry.getGroupId() != _depotEntry.getGroupId()) ||
+				!Objects.equals(
+					dlFileEntry.getExternalReferenceCode(),
+					"CMS_MIGRATION_LOG_" +
+						_otherBackgroundTask.getBackgroundTaskId())) {
+
+				return;
+			}
+
+			_invoked = true;
+
+			TransactionCallbackUtil.registerCommitCallback(
+				() -> {
+					_objectEntry = _addObjectEntry(dlFileEntry);
+
+					return null;
+				});
+		}
+
+		private TestDLFileEntryModelListener(long objectEntryFolderId) {
+			_objectEntryFolderId = objectEntryFolderId;
+		}
+
+		private ObjectEntry _addObjectEntry(DLFileEntry dlFileEntry)
+			throws Exception {
+
+			ObjectDefinition objectDefinition =
+				_objectDefinitionLocalService.
+					getObjectDefinitionByExternalReferenceCode(
+						"L_CMS_BASIC_DOCUMENT", _company.getCompanyId());
+			String languageId = LocaleUtil.toLanguageId(
+				LocaleUtil.getDefault());
+
+			return _objectEntryLocalService.addObjectEntry(
+				dlFileEntry.getGroupId(), TestPropsValues.getUserId(),
+				objectDefinition.getObjectDefinitionId(), _objectEntryFolderId,
+				languageId,
+				HashMapBuilder.<String, Serializable>put(
+					"externalReferenceCode",
+					dlFileEntry.getExternalReferenceCode()
+				).put(
+					"file", dlFileEntry.getFileEntryId()
+				).put(
+					"title_i18n",
+					HashMapBuilder.put(
+						languageId, RandomTestUtil.randomString()
+					).build()
+				).build(),
+				ServiceContextTestUtil.getServiceContext(
+					dlFileEntry.getGroupId()));
+		}
+
+		private boolean _invoked;
+		private ObjectEntry _objectEntry;
+		private final long _objectEntryFolderId;
+
+	}
 
 	private class TestObjectEntryFolderModelListener
 		extends BaseModelListener<ObjectEntryFolder> {
