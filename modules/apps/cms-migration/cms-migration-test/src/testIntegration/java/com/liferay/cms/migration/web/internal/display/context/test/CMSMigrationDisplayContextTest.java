@@ -293,10 +293,10 @@ public class CMSMigrationDisplayContextTest {
 		_assertOpenLogsURL(_errorsBackgroundTask, migrationsJSONArray);
 		_assertOpenLogsURL(_warningsBackgroundTask, migrationsJSONArray);
 
-		_assertNoOpenLogsURL(_noLogsBackgroundTask, migrationsJSONArray);
-		_assertNoOpenLogsURL(_inProgressBackgroundTask, migrationsJSONArray);
 		_assertNoOpenLogsURL(
 			_deletedDepotEntryBackgroundTask, migrationsJSONArray);
+		_assertNoOpenLogsURL(_inProgressBackgroundTask, migrationsJSONArray);
+		_assertNoOpenLogsURL(_noLogsBackgroundTask, migrationsJSONArray);
 	}
 
 	private BackgroundTask _addBackgroundTask(

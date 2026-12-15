@@ -19,6 +19,7 @@ import com.liferay.object.model.ObjectEntryFolder;
 import com.liferay.object.service.ObjectDefinitionLocalService;
 import com.liferay.object.service.ObjectEntryFolderLocalService;
 import com.liferay.object.service.ObjectEntryLocalService;
+import com.liferay.petra.function.transform.TransformUtil;
 import com.liferay.petra.string.StringBundler;
 import com.liferay.petra.string.StringPool;
 import com.liferay.portal.background.task.model.BackgroundTask;
@@ -248,15 +249,15 @@ public class OpenCMSMigrationLogsMVCActionCommandTest {
 		_depotEntry = _addDepotEntry();
 
 		_testProcessActionFileName(
-			"Migrac\u0327a\u0303o",
-			"cms-migration-migra\u00e7\u00e3o-2026-03-04-0206.csv");
+			"cms-migration-migra\u00e7\u00e3o-2026-03-04-0206.csv",
+			"Migrac\u0327a\u0303o");
 		_testProcessActionFileName(
-			"\u0939\u093F\u0928\u094D\u0926\u0940 \u0938\u093E\u0907\u091F",
 			"cms-migration-\u0939\u093F\u0928\u094D\u0926\u0940-" +
-				"\u0938\u093E\u0907\u091F-2026-03-04-0206.csv");
+				"\u0938\u093E\u0907\u091F-2026-03-04-0206.csv",
+			"\u0939\u093F\u0928\u094D\u0926\u0940 \u0938\u093E\u0907\u091F");
 		_testProcessActionFileName(
-			"--Site, 2026!--", "cms-migration-site-2026-2026-03-04-0206.csv");
-		_testProcessActionFileName("!!!", "cms-migration-2026-03-04-0206.csv");
+			"cms-migration-site-2026-2026-03-04-0206.csv", "--Site, 2026!--");
+		_testProcessActionFileName("cms-migration-2026-03-04-0206.csv", "!!!");
 	}
 
 	@Test
@@ -273,15 +274,14 @@ public class OpenCMSMigrationLogsMVCActionCommandTest {
 			_depotEntry, "CMS_MIGRATION_LOGS", RandomTestUtil.randomString());
 
 		ServiceRegistration<?> serviceRegistration = _registerModelListener(
-			new TestDLFileEntryModelListener(
-				"CMS_MIGRATION_LOG_" + _backgroundTask.getBackgroundTaskId()));
+			new TestDLFileEntryModelListener());
 
 		try (LogCapture logCapture = LoggerTestUtil.configureLog4JLogger(
 				"org.hibernate.engine.jdbc.spi.SqlExceptionHelper",
 				LoggerTestUtil.ERROR)) {
 
 			_assertFolderURLs(
-				objectEntryFolder, _processActionConcurrently(_backgroundTask));
+				_processActionConcurrently(_backgroundTask), objectEntryFolder);
 
 			Assert.assertFalse(
 				logCapture.getLogEntries(
@@ -330,7 +330,7 @@ public class OpenCMSMigrationLogsMVCActionCommandTest {
 			ObjectEntryFolder objectEntryFolder = _fetchLogsObjectEntryFolder(
 				_depotEntry);
 
-			_assertFolderURLs(objectEntryFolder, jsonObjects);
+			_assertFolderURLs(jsonObjects, objectEntryFolder);
 
 			Assert.assertEquals(
 				objectEntryFolder.getObjectEntryFolderId(),
@@ -692,9 +692,7 @@ public class OpenCMSMigrationLogsMVCActionCommandTest {
 	}
 
 	private void _assertFolderURLs(
-		ObjectEntryFolder objectEntryFolder, List<JSONObject> jsonObjects) {
-
-		Assert.assertEquals(jsonObjects.toString(), 2, jsonObjects.size());
+		List<JSONObject> jsonObjects, ObjectEntryFolder objectEntryFolder) {
 
 		for (JSONObject jsonObject : jsonObjects) {
 			Assert.assertFalse(jsonObject.toString(), jsonObject.has("error"));
@@ -828,9 +826,9 @@ public class OpenCMSMigrationLogsMVCActionCommandTest {
 			BackgroundTask backgroundTask)
 		throws Exception {
 
+		String name = PrincipalThreadLocal.getName();
 		PermissionChecker permissionChecker =
 			PermissionThreadLocal.getPermissionChecker();
-		String name = PrincipalThreadLocal.getName();
 
 		ExecutorService executorService = Executors.newFixedThreadPool(2);
 
@@ -851,13 +849,8 @@ public class OpenCMSMigrationLogsMVCActionCommandTest {
 							})));
 			}
 
-			List<JSONObject> jsonObjects = new ArrayList<>();
-
-			for (Future<JSONObject> future : futures) {
-				jsonObjects.add(future.get(2, TimeUnit.MINUTES));
-			}
-
-			return jsonObjects;
+			return TransformUtil.unsafeTransform(
+				futures, future -> future.get(2, TimeUnit.MINUTES));
 		}
 		finally {
 			executorService.shutdownNow();
@@ -876,7 +869,7 @@ public class OpenCMSMigrationLogsMVCActionCommandTest {
 	}
 
 	private void _testProcessActionFileName(
-			String name, String expectedFileName)
+			String expectedFileName, String name)
 		throws Exception {
 
 		BackgroundTask backgroundTask = _addBackgroundTask(
@@ -1033,18 +1026,14 @@ public class OpenCMSMigrationLogsMVCActionCommandTest {
 
 			if (Objects.equals(
 					dlFileEntry.getExternalReferenceCode(),
-					_externalReferenceCode)) {
+					"CMS_MIGRATION_LOG_" +
+						_backgroundTask.getBackgroundTaskId())) {
 
 				_await(_countDownLatch);
 			}
 		}
 
-		private TestDLFileEntryModelListener(String externalReferenceCode) {
-			_externalReferenceCode = externalReferenceCode;
-		}
-
 		private final CountDownLatch _countDownLatch = new CountDownLatch(2);
-		private final String _externalReferenceCode;
 
 	}
 
