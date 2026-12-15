@@ -14,7 +14,6 @@ import com.liferay.document.library.kernel.model.DLFileEntry;
 import com.liferay.document.library.kernel.service.DLAppLocalService;
 import com.liferay.layout.test.util.LayoutTestUtil;
 import com.liferay.object.constants.ObjectEntryFolderConstants;
-import com.liferay.object.model.ObjectDefinition;
 import com.liferay.object.model.ObjectEntry;
 import com.liferay.object.model.ObjectEntryFolder;
 import com.liferay.object.service.ObjectDefinitionLocalService;
@@ -79,7 +78,6 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Date;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.CountDownLatch;
@@ -95,8 +93,6 @@ import org.junit.Rule;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 
-import org.osgi.framework.Bundle;
-import org.osgi.framework.BundleContext;
 import org.osgi.framework.FrameworkUtil;
 import org.osgi.framework.ServiceRegistration;
 
@@ -144,9 +140,8 @@ public class OpenCMSMigrationLogsMVCActionCommandTest {
 
 		String name = _language.get(LocaleUtil.BRAZIL, "cms-migration-logs");
 
-		Map<Locale, String> labelMap = objectEntryFolder.getLabelMap();
-
-		Assert.assertEquals(name, labelMap.get(LocaleUtil.BRAZIL));
+		Assert.assertEquals(
+			name, objectEntryFolder.getLabel(LocaleUtil.BRAZIL, false));
 
 		Assert.assertEquals(name, objectEntryFolder.getName());
 
@@ -727,14 +722,13 @@ public class OpenCMSMigrationLogsMVCActionCommandTest {
 			BackgroundTask backgroundTask, DepotEntry depotEntry)
 		throws Exception {
 
-		ObjectDefinition objectDefinition =
-			_objectDefinitionLocalService.
-				getObjectDefinitionByExternalReferenceCode(
-					"L_CMS_BASIC_DOCUMENT", _company.getCompanyId());
-
 		return _objectEntryLocalService.fetchObjectEntry(
 			"CMS_MIGRATION_LOG_" + backgroundTask.getBackgroundTaskId(),
-			depotEntry.getGroupId(), objectDefinition.getObjectDefinitionId());
+			depotEntry.getGroupId(),
+			_objectDefinitionLocalService.
+				getObjectDefinitionByExternalReferenceCode(
+					"L_CMS_BASIC_DOCUMENT", _company.getCompanyId()
+				).getObjectDefinitionId());
 	}
 
 	private ObjectEntryFolder _fetchLogsObjectEntryFolder(
@@ -749,13 +743,11 @@ public class OpenCMSMigrationLogsMVCActionCommandTest {
 	private long _getFilesObjectEntryFolderId(DepotEntry depotEntry)
 		throws Exception {
 
-		ObjectEntryFolder objectEntryFolder =
-			_objectEntryFolderLocalService.
-				getObjectEntryFolderByExternalReferenceCode(
-					ObjectEntryFolderConstants.EXTERNAL_REFERENCE_CODE_FILES,
-					depotEntry.getGroupId(), _company.getCompanyId());
-
-		return objectEntryFolder.getObjectEntryFolderId();
+		return _objectEntryFolderLocalService.
+			getObjectEntryFolderByExternalReferenceCode(
+				ObjectEntryFolderConstants.EXTERNAL_REFERENCE_CODE_FILES,
+				depotEntry.getGroupId(), _company.getCompanyId()
+			).getObjectEntryFolderId();
 	}
 
 	private String _getFolderURL(BackgroundTask backgroundTask)
@@ -875,13 +867,12 @@ public class OpenCMSMigrationLogsMVCActionCommandTest {
 	private ServiceRegistration<?> _registerModelListener(
 		ModelListener<?> modelListener) {
 
-		Bundle bundle = FrameworkUtil.getBundle(
-			OpenCMSMigrationLogsMVCActionCommandTest.class);
-
-		BundleContext bundleContext = bundle.getBundleContext();
-
-		return bundleContext.registerService(
-			ModelListener.class, modelListener, new HashMapDictionary<>());
+		return FrameworkUtil.getBundle(
+			OpenCMSMigrationLogsMVCActionCommandTest.class
+		).getBundleContext(
+		).registerService(
+			ModelListener.class, modelListener, new HashMapDictionary<>()
+		);
 	}
 
 	private void _testProcessActionFileName(
@@ -903,18 +894,19 @@ public class OpenCMSMigrationLogsMVCActionCommandTest {
 
 		_getFolderURL(backgroundTask);
 
-		FileEntry fileEntry = _getLogsFileEntry(backgroundTask, _depotEntry);
-
-		Assert.assertEquals(expectedFileName, fileEntry.getFileName());
-
-		ObjectEntry objectEntry = _fetchLogsObjectEntry(
-			backgroundTask, _depotEntry);
-
 		Assert.assertEquals(
 			expectedFileName,
-			objectEntry.getTitleValue(
+			_getLogsFileEntry(
+				backgroundTask, _depotEntry
+			).getFileName());
+		Assert.assertEquals(
+			expectedFileName,
+			_fetchLogsObjectEntry(
+				backgroundTask, _depotEntry
+			).getTitleValue(
 				LocaleUtil.toLanguageId(
-					_portal.getSiteDefaultLocale(_depotEntry.getGroupId()))));
+					_portal.getSiteDefaultLocale(_depotEntry.getGroupId()))
+			));
 	}
 
 	private void _testProcessActionWithUnavailableLogs(

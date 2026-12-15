@@ -349,19 +349,22 @@ public class CMSMigrationDisplayContextTest {
 	private void _assertNoOpenLogsURL(
 		BackgroundTask backgroundTask, JSONArray migrationsJSONArray) {
 
-		JSONObject jsonObject = _getMigrationJSONObject(
-			backgroundTask, migrationsJSONArray);
-
-		Assert.assertFalse(jsonObject.has("openLogsURL"));
+		Assert.assertFalse(
+			_getMigrationJSONObject(
+				backgroundTask, migrationsJSONArray
+			).has(
+				"openLogsURL"
+			));
 	}
 
 	private void _assertOpenLogsURL(
 		BackgroundTask backgroundTask, JSONArray migrationsJSONArray) {
 
-		JSONObject jsonObject = _getMigrationJSONObject(
-			backgroundTask, migrationsJSONArray);
-
-		String openLogsURL = jsonObject.getString("openLogsURL");
+		String openLogsURL = _getMigrationJSONObject(
+			backgroundTask, migrationsJSONArray
+		).getString(
+			"openLogsURL"
+		);
 
 		Assert.assertTrue(
 			openLogsURL.contains("/cms_migration/open_cms_migration_logs"));
