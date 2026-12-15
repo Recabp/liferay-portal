@@ -170,10 +170,7 @@ public class OpenCMSMigrationLogsMVCActionCommandTest {
 
 		Map<String, Serializable> values = objectEntry.getValues();
 
-		FileEntry fileEntry =
-			_dlAppLocalService.getFileEntryByExternalReferenceCode(
-				"CMS_MIGRATION_LOG_" + _backgroundTask.getBackgroundTaskId(),
-				_depotEntry.getGroupId());
+		FileEntry fileEntry = _getLogsFileEntry(_backgroundTask, _depotEntry);
 
 		Assert.assertEquals(fileEntry.getFileEntryId(), values.get("file"));
 
@@ -226,7 +223,10 @@ public class OpenCMSMigrationLogsMVCActionCommandTest {
 
 		_getFolderURL(_backgroundTask);
 
-		byte[] bytes = _getCSVBytes(_backgroundTask, _depotEntry);
+		byte[] bytes = FileUtil.getBytes(
+			_getLogsFileEntry(
+				_backgroundTask, _depotEntry
+			).getContentStream());
 
 		Assert.assertArrayEquals(
 			new byte[] {(byte)0xEF, (byte)0xBB, (byte)0xBF},
@@ -537,10 +537,7 @@ public class OpenCMSMigrationLogsMVCActionCommandTest {
 			addedObjectEntry.getObjectEntryId());
 		Assert.assertFalse(addedObjectEntry.isInTrash());
 
-		FileEntry fileEntry =
-			_dlAppLocalService.getFileEntryByExternalReferenceCode(
-				"CMS_MIGRATION_LOG_" + _backgroundTask.getBackgroundTaskId(),
-				_depotEntry.getGroupId());
+		FileEntry fileEntry = _getLogsFileEntry(_backgroundTask, _depotEntry);
 
 		Map<String, Serializable> values = objectEntry.getValues();
 
@@ -722,18 +719,6 @@ public class OpenCMSMigrationLogsMVCActionCommandTest {
 				_company.getCompanyId());
 	}
 
-	private byte[] _getCSVBytes(
-			BackgroundTask backgroundTask, DepotEntry depotEntry)
-		throws Exception {
-
-		FileEntry fileEntry =
-			_dlAppLocalService.getFileEntryByExternalReferenceCode(
-				"CMS_MIGRATION_LOG_" + backgroundTask.getBackgroundTaskId(),
-				depotEntry.getGroupId());
-
-		return FileUtil.getBytes(fileEntry.getContentStream());
-	}
-
 	private long _getFilesObjectEntryFolderId(DepotEntry depotEntry)
 		throws Exception {
 
@@ -755,6 +740,15 @@ public class OpenCMSMigrationLogsMVCActionCommandTest {
 		Assert.assertFalse(jsonObject.toString(), jsonObject.has("error"));
 
 		return jsonObject.getString("folderURL");
+	}
+
+	private FileEntry _getLogsFileEntry(
+			BackgroundTask backgroundTask, DepotEntry depotEntry)
+		throws Exception {
+
+		return _dlAppLocalService.getFileEntryByExternalReferenceCode(
+			"CMS_MIGRATION_LOG_" + backgroundTask.getBackgroundTaskId(),
+			depotEntry.getGroupId());
 	}
 
 	private String _getViewFolderURL(long objectEntryFolderId) {
@@ -842,10 +836,7 @@ public class OpenCMSMigrationLogsMVCActionCommandTest {
 
 		_getFolderURL(backgroundTask);
 
-		FileEntry fileEntry =
-			_dlAppLocalService.getFileEntryByExternalReferenceCode(
-				"CMS_MIGRATION_LOG_" + backgroundTask.getBackgroundTaskId(),
-				_depotEntry.getGroupId());
+		FileEntry fileEntry = _getLogsFileEntry(backgroundTask, _depotEntry);
 
 		Assert.assertEquals(expectedFileName, fileEntry.getFileName());
 
