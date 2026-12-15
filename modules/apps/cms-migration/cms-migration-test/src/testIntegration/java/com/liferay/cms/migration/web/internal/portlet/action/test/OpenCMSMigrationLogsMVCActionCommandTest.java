@@ -37,6 +37,8 @@ import com.liferay.portal.kernel.model.ModelListener;
 import com.liferay.portal.kernel.model.User;
 import com.liferay.portal.kernel.portlet.bridges.mvc.MVCActionCommand;
 import com.liferay.portal.kernel.repository.model.FileEntry;
+import com.liferay.portal.kernel.security.auth.CompanyInheritableThreadLocalCallable;
+import com.liferay.portal.kernel.security.auth.PrincipalThreadLocal;
 import com.liferay.portal.kernel.security.permission.PermissionChecker;
 import com.liferay.portal.kernel.security.permission.PermissionCheckerFactoryUtil;
 import com.liferay.portal.kernel.security.permission.PermissionThreadLocal;
@@ -52,10 +54,6 @@ import com.liferay.portal.kernel.test.util.ServiceContextTestUtil;
 import com.liferay.portal.kernel.test.util.TestPropsValues;
 import com.liferay.portal.kernel.test.util.UserTestUtil;
 import com.liferay.portal.kernel.theme.ThemeDisplay;
-import com.liferay.portal.kernel.transaction.Propagation;
-import com.liferay.portal.kernel.transaction.TransactionCallbackUtil;
-import com.liferay.portal.kernel.transaction.TransactionConfig;
-import com.liferay.portal.kernel.transaction.TransactionInvokerUtil;
 import com.liferay.portal.kernel.util.FileUtil;
 import com.liferay.portal.kernel.util.HashMapBuilder;
 import com.liferay.portal.kernel.util.HashMapDictionary;
@@ -66,7 +64,6 @@ import com.liferay.portal.kernel.util.TimeZoneUtil;
 import com.liferay.portal.kernel.util.WebKeys;
 import com.liferay.portal.kernel.workflow.WorkflowConstants;
 import com.liferay.portal.test.log.LogCapture;
-import com.liferay.portal.test.log.LogEntry;
 import com.liferay.portal.test.log.LoggerTestUtil;
 import com.liferay.portal.test.rule.Inject;
 import com.liferay.portal.test.rule.LiferayIntegrationTestRule;
@@ -85,6 +82,11 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 
 import org.junit.Assert;
 import org.junit.Before;
@@ -247,92 +249,6 @@ public class OpenCMSMigrationLogsMVCActionCommandTest {
 	}
 
 	@Test
-	public void testProcessActionConcurrently() throws Exception {
-		_depotEntry = _addDepotEntry();
-
-		_backgroundTask = _addBackgroundTask(
-			_company.getCompanyId(), _depotEntry.getDepotEntryId(),
-			_TASK_EXECUTOR_CLASS_NAME);
-
-		TestObjectEntryFolderModelListener testObjectEntryFolderModelListener =
-			new TestObjectEntryFolderModelListener();
-
-		ServiceRegistration<?> serviceRegistration = _registerModelListener(
-			testObjectEntryFolderModelListener);
-
-		try (LogCapture logCapture = LoggerTestUtil.configureLog4JLogger(
-				"org.hibernate.engine.jdbc.spi.SqlExceptionHelper",
-				LoggerTestUtil.ERROR)) {
-
-			String folderURL = _getFolderURL(_backgroundTask);
-
-			List<LogEntry> logEntries = logCapture.getLogEntries();
-
-			Assert.assertFalse(logEntries.isEmpty());
-
-			ObjectEntryFolder objectEntryFolder =
-				testObjectEntryFolderModelListener.getObjectEntryFolder();
-
-			Assert.assertEquals(
-				_getViewFolderURL(objectEntryFolder.getObjectEntryFolderId()),
-				folderURL);
-
-			ObjectEntry objectEntry = _fetchLogsObjectEntry(
-				_backgroundTask, _depotEntry);
-
-			Assert.assertEquals(
-				objectEntryFolder.getObjectEntryFolderId(),
-				objectEntry.getObjectEntryFolderId());
-		}
-		finally {
-			serviceRegistration.unregister();
-		}
-
-		_otherBackgroundTask = _addBackgroundTask(
-			_company.getCompanyId(), _depotEntry.getDepotEntryId(),
-			_TASK_EXECUTOR_CLASS_NAME);
-
-		ObjectEntryFolder objectEntryFolder = _addObjectEntryFolder(
-			_depotEntry, RandomTestUtil.randomString());
-
-		TestDLFileEntryModelListener testDLFileEntryModelListener =
-			new TestDLFileEntryModelListener(
-				objectEntryFolder.getObjectEntryFolderId());
-
-		serviceRegistration = _registerModelListener(
-			testDLFileEntryModelListener);
-
-		try {
-			Assert.assertEquals(
-				_getViewFolderURL(objectEntryFolder.getObjectEntryFolderId()),
-				_getFolderURL(_otherBackgroundTask));
-
-			ObjectEntry objectEntry =
-				testDLFileEntryModelListener.getObjectEntry();
-
-			ObjectEntry logsObjectEntry = _fetchLogsObjectEntry(
-				_otherBackgroundTask, _depotEntry);
-
-			Assert.assertEquals(
-				objectEntry.getObjectEntryId(),
-				logsObjectEntry.getObjectEntryId());
-
-			FileEntry fileEntry =
-				_dlAppLocalService.getFileEntryByExternalReferenceCode(
-					"CMS_MIGRATION_LOG_" +
-						_otherBackgroundTask.getBackgroundTaskId(),
-					_depotEntry.getGroupId());
-
-			Map<String, Serializable> values = logsObjectEntry.getValues();
-
-			Assert.assertEquals(fileEntry.getFileEntryId(), values.get("file"));
-		}
-		finally {
-			serviceRegistration.unregister();
-		}
-	}
-
-	@Test
 	public void testProcessActionFileName() throws Exception {
 		_depotEntry = _addDepotEntry();
 
@@ -346,6 +262,90 @@ public class OpenCMSMigrationLogsMVCActionCommandTest {
 		_testProcessActionFileName(
 			"--Site, 2026!--", "cms-migration-site-2026-2026-03-04-0206.csv");
 		_testProcessActionFileName("!!!", "cms-migration-2026-03-04-0206.csv");
+	}
+
+	@Test
+	public void testProcessActionWithConcurrentRequestsAddingFileEntry()
+		throws Exception {
+
+		_depotEntry = _addDepotEntry();
+
+		_backgroundTask = _addBackgroundTask(
+			_company.getCompanyId(), _depotEntry.getDepotEntryId(),
+			_TASK_EXECUTOR_CLASS_NAME);
+
+		ObjectEntryFolder objectEntryFolder = _addObjectEntryFolder(
+			_depotEntry, "CMS_MIGRATION_LOGS", RandomTestUtil.randomString());
+
+		ServiceRegistration<?> serviceRegistration = _registerModelListener(
+			new TestDLFileEntryModelListener(
+				"CMS_MIGRATION_LOG_" + _backgroundTask.getBackgroundTaskId()));
+
+		try (LogCapture logCapture = LoggerTestUtil.configureLog4JLogger(
+				"org.hibernate.engine.jdbc.spi.SqlExceptionHelper",
+				LoggerTestUtil.ERROR)) {
+
+			_assertFolderURLs(
+				objectEntryFolder, _processActionConcurrently(_backgroundTask));
+
+			Assert.assertFalse(
+				logCapture.getLogEntries(
+				).isEmpty());
+		}
+		finally {
+			serviceRegistration.unregister();
+		}
+
+		Assert.assertEquals(
+			_getLogsFileEntry(
+				_backgroundTask, _depotEntry
+			).getFileEntryId(),
+			_fetchLogsObjectEntry(
+				_backgroundTask, _depotEntry
+			).getValues(
+			).get(
+				"file"
+			));
+	}
+
+	@Test
+	public void testProcessActionWithConcurrentRequestsAddingObjectEntryFolder()
+		throws Exception {
+
+		_depotEntry = _addDepotEntry();
+
+		_backgroundTask = _addBackgroundTask(
+			_company.getCompanyId(), _depotEntry.getDepotEntryId(),
+			_TASK_EXECUTOR_CLASS_NAME);
+
+		ServiceRegistration<?> serviceRegistration = _registerModelListener(
+			new TestObjectEntryFolderModelListener());
+
+		try (LogCapture logCapture = LoggerTestUtil.configureLog4JLogger(
+				"org.hibernate.engine.jdbc.spi.SqlExceptionHelper",
+				LoggerTestUtil.ERROR)) {
+
+			List<JSONObject> jsonObjects = _processActionConcurrently(
+				_backgroundTask);
+
+			Assert.assertFalse(
+				logCapture.getLogEntries(
+				).isEmpty());
+
+			ObjectEntryFolder objectEntryFolder = _fetchLogsObjectEntryFolder(
+				_depotEntry);
+
+			_assertFolderURLs(objectEntryFolder, jsonObjects);
+
+			Assert.assertEquals(
+				objectEntryFolder.getObjectEntryFolderId(),
+				_fetchLogsObjectEntry(
+					_backgroundTask, _depotEntry
+				).getObjectEntryFolderId());
+		}
+		finally {
+			serviceRegistration.unregister();
+		}
 	}
 
 	@Test
@@ -696,6 +696,33 @@ public class OpenCMSMigrationLogsMVCActionCommandTest {
 			ServiceContextTestUtil.getServiceContext(depotEntry.getGroupId()));
 	}
 
+	private void _assertFolderURLs(
+		ObjectEntryFolder objectEntryFolder, List<JSONObject> jsonObjects) {
+
+		Assert.assertEquals(jsonObjects.toString(), 2, jsonObjects.size());
+
+		for (JSONObject jsonObject : jsonObjects) {
+			Assert.assertFalse(jsonObject.toString(), jsonObject.has("error"));
+			Assert.assertEquals(
+				_getViewFolderURL(objectEntryFolder.getObjectEntryFolderId()),
+				jsonObject.getString("folderURL"));
+		}
+	}
+
+	private void _await(CountDownLatch countDownLatch) {
+		countDownLatch.countDown();
+
+		try {
+			if (!countDownLatch.await(1, TimeUnit.MINUTES)) {
+				throw new ModelListenerException(
+					"The other request did not reach the insert");
+			}
+		}
+		catch (InterruptedException interruptedException) {
+			throw new ModelListenerException(interruptedException);
+		}
+	}
+
 	private ObjectEntry _fetchLogsObjectEntry(
 			BackgroundTask backgroundTask, DepotEntry depotEntry)
 		throws Exception {
@@ -805,6 +832,46 @@ public class OpenCMSMigrationLogsMVCActionCommandTest {
 			mockHttpServletResponse.getContentAsString());
 	}
 
+	private List<JSONObject> _processActionConcurrently(
+			BackgroundTask backgroundTask)
+		throws Exception {
+
+		PermissionChecker permissionChecker =
+			PermissionThreadLocal.getPermissionChecker();
+		String name = PrincipalThreadLocal.getName();
+
+		ExecutorService executorService = Executors.newFixedThreadPool(2);
+
+		try {
+			List<Future<JSONObject>> futures = new ArrayList<>();
+
+			for (int i = 0; i < 2; i++) {
+				futures.add(
+					executorService.submit(
+						new CompanyInheritableThreadLocalCallable<>(
+							() -> {
+								PermissionThreadLocal.setPermissionChecker(
+									permissionChecker);
+								PrincipalThreadLocal.setName(name);
+
+								return _processAction(
+									backgroundTask, permissionChecker);
+							})));
+			}
+
+			List<JSONObject> jsonObjects = new ArrayList<>();
+
+			for (Future<JSONObject> future : futures) {
+				jsonObjects.add(future.get(2, TimeUnit.MINUTES));
+			}
+
+			return jsonObjects;
+		}
+		finally {
+			executorService.shutdownNow();
+		}
+	}
+
 	private ServiceRegistration<?> _registerModelListener(
 		ModelListener<?> modelListener) {
 
@@ -885,10 +952,6 @@ public class OpenCMSMigrationLogsMVCActionCommandTest {
 	private static final String _TASK_EXECUTOR_CLASS_NAME =
 		"com.liferay.cms.migration.web.internal.background.task." +
 			"CMSMigrationBackgroundTaskExecutor";
-
-	private static final TransactionConfig _transactionConfig =
-		TransactionConfig.Factory.create(
-			Propagation.REQUIRES_NEW, new Class<?>[] {Exception.class});
 
 	@DeleteAfterTestRun
 	private BackgroundTask _backgroundTask;
@@ -972,109 +1035,44 @@ public class OpenCMSMigrationLogsMVCActionCommandTest {
 	private class TestDLFileEntryModelListener
 		extends BaseModelListener<DLFileEntry> {
 
-		public ObjectEntry getObjectEntry() {
-			return _objectEntry;
-		}
-
 		@Override
-		public void onAfterCreate(DLFileEntry dlFileEntry)
+		public void onBeforeCreate(DLFileEntry dlFileEntry)
 			throws ModelListenerException {
 
-			if (_invoked ||
-				(dlFileEntry.getGroupId() != _depotEntry.getGroupId()) ||
-				!Objects.equals(
+			if (Objects.equals(
 					dlFileEntry.getExternalReferenceCode(),
-					"CMS_MIGRATION_LOG_" +
-						_otherBackgroundTask.getBackgroundTaskId())) {
+					_externalReferenceCode)) {
 
-				return;
+				_await(_countDownLatch);
 			}
-
-			_invoked = true;
-
-			TransactionCallbackUtil.registerCommitCallback(
-				() -> {
-					_objectEntry = _addObjectEntry(dlFileEntry);
-
-					return null;
-				});
 		}
 
-		private TestDLFileEntryModelListener(long objectEntryFolderId) {
-			_objectEntryFolderId = objectEntryFolderId;
+		private TestDLFileEntryModelListener(String externalReferenceCode) {
+			_externalReferenceCode = externalReferenceCode;
 		}
 
-		private ObjectEntry _addObjectEntry(DLFileEntry dlFileEntry)
-			throws Exception {
-
-			ObjectDefinition objectDefinition =
-				_objectDefinitionLocalService.
-					getObjectDefinitionByExternalReferenceCode(
-						"L_CMS_BASIC_DOCUMENT", _company.getCompanyId());
-			String languageId = LocaleUtil.toLanguageId(
-				LocaleUtil.getDefault());
-
-			return _objectEntryLocalService.addObjectEntry(
-				dlFileEntry.getGroupId(), TestPropsValues.getUserId(),
-				objectDefinition.getObjectDefinitionId(), _objectEntryFolderId,
-				languageId,
-				HashMapBuilder.<String, Serializable>put(
-					"externalReferenceCode",
-					dlFileEntry.getExternalReferenceCode()
-				).put(
-					"file", dlFileEntry.getFileEntryId()
-				).put(
-					"title_i18n",
-					HashMapBuilder.put(
-						languageId, RandomTestUtil.randomString()
-					).build()
-				).build(),
-				ServiceContextTestUtil.getServiceContext(
-					dlFileEntry.getGroupId()));
-		}
-
-		private boolean _invoked;
-		private ObjectEntry _objectEntry;
-		private final long _objectEntryFolderId;
+		private final CountDownLatch _countDownLatch = new CountDownLatch(2);
+		private final String _externalReferenceCode;
 
 	}
 
 	private class TestObjectEntryFolderModelListener
 		extends BaseModelListener<ObjectEntryFolder> {
 
-		public ObjectEntryFolder getObjectEntryFolder() {
-			return _objectEntryFolder;
-		}
-
 		@Override
 		public void onBeforeCreate(ObjectEntryFolder objectEntryFolder)
 			throws ModelListenerException {
 
-			if (_invoked ||
-				(objectEntryFolder.getGroupId() != _depotEntry.getGroupId()) ||
-				!Objects.equals(
+			if ((objectEntryFolder.getGroupId() == _depotEntry.getGroupId()) &&
+				Objects.equals(
 					objectEntryFolder.getExternalReferenceCode(),
 					"CMS_MIGRATION_LOGS")) {
 
-				return;
-			}
-
-			_invoked = true;
-
-			try {
-				_objectEntryFolder = TransactionInvokerUtil.invoke(
-					_transactionConfig,
-					() -> _addObjectEntryFolder(
-						_depotEntry, "CMS_MIGRATION_LOGS",
-						RandomTestUtil.randomString()));
-			}
-			catch (Throwable throwable) {
-				throw new ModelListenerException(throwable);
+				_await(_countDownLatch);
 			}
 		}
 
-		private boolean _invoked;
-		private ObjectEntryFolder _objectEntryFolder;
+		private final CountDownLatch _countDownLatch = new CountDownLatch(2);
 
 	}
 
