@@ -6756,6 +6756,14 @@
 		"to": "StringUtil.merge(${list}, ${delimiter})"
 	},
 	{
+		"from": "DLStoreUtil.addFile(long paramName, long paramName, String paramName, InputStream paramName)",
+		"issueKey": "LPD-120779",
+		"newImports": [
+			"com.liferay.document.library.kernel.store.DLStoreRequest"
+		],
+		"to": "DLStoreUtil.addFile(DLStoreRequest.builder(param#0#, param#1#, param#2#).validateFileExtension(true).build(), param#3#)"
+	},
+	{
 		"classNames": [
 			"UserLocalService",
 			"UserLocalServiceUtil",
