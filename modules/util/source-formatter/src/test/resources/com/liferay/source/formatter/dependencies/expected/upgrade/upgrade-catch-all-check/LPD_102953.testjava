@@ -5,34 +5,22 @@
 
 package com.liferay.source.formatter.dependencies.upgrade;
 
-import com.liferay.portal.kernel.exception.ContactNameException;
-import com.liferay.portal.kernel.exception.EmailAddressException;
-import com.liferay.portal.kernel.exception.NoSuchUserException;
-import com.liferay.portal.kernel.exception.UserSmsException;
-
 /**
  * @author Renato Cesar Pinheiro
  */
 public class LPD_102953 {
 
-	public void processFirstTerm(Exception exception) {
-		if (exception instanceof NoSuchUserException) {
-			doSomething();
-		}
-		else if (exception instanceof UserSmsException) {
-
-			doSomethingElse();
-		}
-	}
-
-	public void processLastTerm(Exception exception) {
-		if (exception instanceof ContactNameException.MustHaveLastName) {
+	public void method(Exception exception) {
+		if (exception instanceof ContactNameException) {
 
 			doSomething();
 		}
-	}
 
-	public void processMiddleTerm(Exception exception) {
+		if (exception instanceof ContactNameException) {
+
+			doSomething();
+		}
+
 		if (exception instanceof ContactNameException ||
 			exception instanceof EmailAddressException) {
 
