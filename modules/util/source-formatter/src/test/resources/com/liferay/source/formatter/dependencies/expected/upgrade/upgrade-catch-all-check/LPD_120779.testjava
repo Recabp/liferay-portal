@@ -6,9 +6,6 @@
 package com.liferay.source.formatter.dependencies.upgrade;
 
 import com.liferay.document.library.kernel.store.DLStoreRequest;
-import com.liferay.document.library.kernel.store.DLStoreUtil;
-
-import java.io.InputStream;
 
 /**
  * @author Renato Cesar Pinheiro
