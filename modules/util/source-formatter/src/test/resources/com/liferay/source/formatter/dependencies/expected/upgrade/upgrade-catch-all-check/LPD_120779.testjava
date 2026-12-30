@@ -18,6 +18,10 @@ public class LPD_120779 {
 
 		DLStoreUtil.addFile(123, repositoryId, fileName, inputStream);
 		DLStoreUtil.addFile(DLStoreRequest.builder(companyId, repositoryId, fileName).validateFileExtension(true).build(), inputStream);
+		_dlStore.addFile(DLStoreRequest.builder(companyId, repositoryId, fileName).validateFileExtension(true).build(), inputStream);
 	}
+
+	@Reference
+	private DLStore _dlStore;
 
 }

@@ -16,6 +16,10 @@ public class LPD_120779 {
 
 		DLStoreUtil.addFile(123, repositoryId, fileName, inputStream);
 		DLStoreUtil.addFile(companyId, repositoryId, fileName, inputStream);
+		_dlStore.addFile(companyId, repositoryId, fileName, inputStream);
 	}
+
+	@Reference
+	private DLStore _dlStore;
 
 }
