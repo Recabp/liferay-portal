@@ -26,6 +26,18 @@ public class LPD_102953 {
 
 			doSomething();
 		}
+
+		if (enabled && exception instanceof DuplicateOpenIdException ||
+			exception instanceof ContactNameException) {
+
+			doSomething();
+		}
+
+		if (exception instanceof ContactNameException ||
+			exception instanceof DuplicateOpenIdException && enabled) {
+
+			doSomething();
+		}
 	}
 
 }
